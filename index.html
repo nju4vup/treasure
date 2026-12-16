@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="玩具櫃">
+<meta name="apple-mobile-web-app-title" content="藏寶箱">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#fbf4e8">
 <meta name="color-scheme" content="light">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
-<title>玩具櫃</title>
+<title>藏寶箱</title>
 <style>
 :root{--bg:#fbf4e8;--card:#fffdf8;--ink:#3d2b1f;--muted:#6e5644;--line:#e5d3b8;--soft:#f6e4c8;--brand:#8a4a1c;--accent:#d9822b;--green:#2f6b4f;--red:#b3341f;
 --ok-bg:#e3f0e6;--ok-ink:#1f4d37;--warn-bg:#fdecd0;--warn-ink:#7a3f0b;--over-bg:#fde6dc;--over-ink:#9a3016;--tab:72px}
@@ -766,7 +766,7 @@ async function exportBackup(){
   if(navigator.canShare&&window.File){
    ['application/json','text/plain'].some(function(type){var f=new File([json],name,{type:type});if(navigator.canShare({files:[f]})){file=f;return true;}return false;});
   }
-  if(file){await navigator.share({files:[file],title:'玩具櫃備份'});done=true;}
+  if(file){await navigator.share({files:[file],title:'藏寶箱備份'});done=true;}
   else{download();done=true;}
  }catch(e){
   if(e&&e.name==='AbortError')return;
