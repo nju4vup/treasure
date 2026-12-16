@@ -53,7 +53,7 @@ textarea.inp{height:auto;min-height:88px;padding:10px 14px;line-height:1.5;resiz
 .chip.on,.chip[aria-checked=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
 .chip.pin{display:inline-flex;align-items:center;gap:4px;padding:0 4px 0 16px;background:var(--soft);border-color:transparent}
 .chip.pin button{border:0;background:none;width:44px;height:44px;font-size:22px;color:var(--muted)}
-.seg{display:flex;gap:6px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
 .seg button{min-height:44px;padding:0 16px;border-radius:22px;border:2px solid var(--line);background:var(--card)}
 .seg button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .seg.big{margin-bottom:4px}
@@ -92,6 +92,7 @@ textarea.inp{height:auto;min-height:88px;padding:10px 14px;line-height:1.5;resiz
 .tag{display:inline-block;padding:1px 10px;border-radius:12px;font-size:14px;font-weight:600;margin-left:6px;vertical-align:1px}
 .tag.red{background:#f7cfc2;color:#7e2410}
 .tag.orange{background:#fdecd0;color:#7a3f0b}
+.tag.blue{background:#dbe8f3;color:#1d4466}
 .tick{width:28px;height:28px;border-radius:14px;border:2px solid #c9ac82;background:var(--card);flex:none;display:flex;align-items:center;justify-content:center;color:#fff}
 .tick.on{background:var(--brand);border-color:var(--brand)}
 .tick svg{opacity:0}.tick.on svg{opacity:1}
@@ -161,11 +162,19 @@ input[type=date].inp::-webkit-date-and-time-value{text-align:left}
     <div class="seg" id="cabseg"></div>
     <div id="cab"></div>
   </section>
+  <section id="pg-book" class="page" aria-label="書櫃" hidden>
+    <header class="top"><h1>書櫃</h1><button class="btn ghost" data-act="settings">設定</button></header>
+    <div class="seg" id="bookmain" style="margin-bottom:10px"></div>
+    <input id="qb" class="inp" type="search" placeholder="搜尋書名、出版社、通路" aria-label="搜尋書籍" autocomplete="off">
+    <div class="seg" id="bookseg"></div>
+    <div id="book"></div>
+  </section>
   <button class="fab" id="fab" data-act="add" aria-label="新增玩具"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <div class="selbar" id="selbar" hidden></div>
   <nav class="tabbar" aria-label="主要分頁">
     <button class="tab" data-act="tab" data-t="road" aria-current="page"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>在路上</button>
     <button class="tab" data-act="tab" data-t="cab"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 12h18M12 3v18"/></svg>玩具櫃</button>
+    <button class="tab" data-act="tab" data-t="book"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg>書櫃</button>
   </nav>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -210,37 +219,45 @@ function saveToy(t){if(noStore)return;persist(kvTx(function(s){s.put(t,'toy:'+t.
 function removeToy(id){if(noStore)return;persist(kvTx(function(s){s.delete('toy:'+id);}));}
 
 /* ---------- state ---------- */
-var S={settings:{budget:null,backupAt:null,createdAt:null,brands:[],channels:[]},batches:[],toys:[]};
-var tab='road',tmode='month',cmode='all',selMode=false,sel=new Set(),collapsed=new Set(),groupIds={};
+var S={settings:{budget:null,backupAt:null,createdAt:null,brands:[],publishers:[],channels:[],bookChannels:[],warn:80},batches:[],toys:[]};
+var tab='road',tmode='month',cmodes={toy:'all',book:'all'},bmain='shelf',blist='home',selMode=false,sel=new Set(),collapsed=new Set(),groupIds={};
 var SHEETS=[],FORM=null,CK=null,UNDO=null;
 function byId(id){return S.toys.find(function(t){return t.id===id;});}
-function counts(t){return !t.owned||t.countInBudget;}
+function kn(t){return t&&t.kind==='book'?'book':'toy';}
+var KL={toy:{brand:'品牌',name:'品名',unit:'件',shelf:'玩具櫃',item:'玩具'},book:{brand:'出版社',name:'書名',unit:'本',shelf:'書櫃',item:'書'}};
+var PINNAME={channel:['玩具的常用通路','通路'],brand:['常買品牌','品牌'],bookchannel:['書的常用通路','通路'],publisher:['常用出版社','出版社']};
+var BLABEL={wish:'想買',pending:'待結單',transit:'等待到貨',arrived:'家裡有',want:'想借',reserved:'已預約',borrowing:'借閱中',returned:'已還書'};
+var MODELBL={wish:'想買',order:'新下單',home:'已經在家',want:'想借',reserved:'已預約',borrowing:'借閱中',returned:'已還書'};
+var BNEXT={want:['reserved','已預約'],reserved:['borrowing','借到了'],borrowing:['returned','還書了']};
+function isBorrow(x){return x==='want'||x==='reserved'||x==='borrowing'||x==='returned';}
+function pinKey(k){return k==='brand'?'brands':(k==='publisher'?'publishers':(k==='bookchannel'?'bookChannels':'channels'));}
+function counts(t){return (t.status==='pending'||t.status==='transit'||t.status==='arrived')&&(!t.owned||t.countInBudget);}
 
 function normToy(r){
  r=r||{};
- var st=['pending','transit','arrived'].indexOf(r.status)>=0?r.status:'arrived';
+ var st=['pending','transit','arrived','wish','want','reserved','borrowing','returned'].indexOf(r.status)>=0?r.status:'arrived';
  var img=function(v){return (typeof v==='string'&&v.indexOf('data:image/')===0)?v:'';};
  var s=function(v){return typeof v==='string'?v:'';};
- return {id:s(r.id)||uid(),brand:s(r.brand),name:s(r.name)||'（未命名）',price:num(r.price),channel:s(r.channel),
+ return {id:s(r.id)||uid(),kind:r.kind==='book'?'book':'toy',isbn:s(r.isbn),read:!!r.read,dueDate:s(r.dueDate),brand:s(r.brand),name:s(r.name)||'（未命名）',price:num(r.price),channel:s(r.channel),
   pay:['unpaid','card','atm','cod'].indexOf(r.pay)>=0?r.pay:'',paid:!!r.paid,status:st,owned:!!r.owned,countInBudget:!!r.countInBudget,
   orderDate:s(r.orderDate),eta:s(r.eta),shipping:num(r.shipping),batchId:s(r.batchId),checkoutDate:s(r.checkoutDate),
   arrivedDate:s(r.arrivedDate),photo:img(r.photo),thumb:img(r.thumb)||img(r.photo),note:s(r.note),createdAt:+r.createdAt||Date.now()};
 }
 function normBatch(r){r=r||{};return {id:String(r.id||uid()),channel:String(r.channel||''),date:String(r.date||''),pay:['card','atm','cod'].indexOf(r.pay)>=0?r.pay:'card',shipping:num(r.shipping),createdAt:+r.createdAt||Date.now()};}
 function normSettings(r){r=r||{};var l=function(a){return Array.isArray(a)?a.filter(function(x){return typeof x==='string'&&x.trim();}).slice(0,60):[];};
- return {budget:num(r.budget)>0?num(r.budget):null,backupAt:typeof r.backupAt==='string'?r.backupAt:null,createdAt:typeof r.createdAt==='string'?r.createdAt:new Date().toISOString(),brands:l(r.brands),channels:l(r.channels)};}
+ return {budget:num(r.budget)>0?num(r.budget):null,backupAt:typeof r.backupAt==='string'?r.backupAt:null,createdAt:typeof r.createdAt==='string'?r.createdAt:new Date().toISOString(),brands:l(r.brands),publishers:l(r.publishers),channels:l(r.channels),bookChannels:Array.isArray(r.bookChannels)?l(r.bookChannels):['三民書局','博客來','誠品','二手','圖書館'],warn:(num(r.warn)>=1&&num(r.warn)<=100)?num(r.warn):80};}
 
 /* ---------- budget ---------- */
 function monthSpend(m,excl){
- var toy=0,ship=0;
+ var toy=0,book=0,ship=0;
  S.toys.forEach(function(t){
   if(t.id===excl||!counts(t))return;
-  if(monthOf(t.orderDate)===m){toy+=+t.price||0;if(!t.batchId)ship+=+t.shipping||0;}
+  if(monthOf(t.orderDate)===m){if(kn(t)==='book')book+=+t.price||0;else toy+=+t.price||0;if(!t.batchId)ship+=+t.shipping||0;}
  });
  S.batches.forEach(function(b){if(monthOf(b.date)===m)ship+=+b.shipping||0;});
- return {toy:toy,ship:ship,total:toy+ship};
+ return {toy:toy,book:book,ship:ship,total:toy+book+ship};
 }
-function level(spent,budget){if(!budget)return 'none';var r=spent/budget;return r>1?'over':(r>=0.8?'warn':'ok');}
+function level(spent,budget){if(!budget)return 'none';var r=spent/budget;return r>1?'over':(r>=(S.settings.warn||80)/100?'warn':'ok');}
 function leftText(label,after,budget){
  var left=budget-after;
  if(left<0)return label+'會超支 '+money(-left);
@@ -297,14 +314,14 @@ function spendCard(){
  }else{
   h+='<div class="pill none" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>還沒設定每月預算</span><button class="btn primary" data-act="settings">去設定</button></div>';
  }
- h+='<div class="hint">玩具 '+money(sp.toy)+'　運費 '+money(sp.ship)+'</div></div>';
+ h+='<div class="hint">玩具 '+money(sp.toy)+(sp.book?'　書 '+money(sp.book):'')+'　運費 '+money(sp.ship)+'</div></div>';
  return h;
 }
 function row(t,o){
  var on=sel.has(t.id);
  return '<div class="row"><button class="row-main" data-act="'+(o.select?'tog':'open')+'" data-id="'+t.id+'"'+(o.select?' aria-pressed="'+on+'"':'')+'>'+
   (o.select?'<span class="tick'+(on?' on':'')+'">'+ICON.check+'</span>':'')+thumbHTML(t)+
-  '<span class="row-t"><b>'+esc(t.name)+'</b><small>'+o.sub+'</small></span>'+(o.priceRight?'<span class="price">'+money(t.price)+'</span>':'')+'</button>'+(o.right||'')+'</div>';
+  '<span class="row-t"><b>'+esc(t.name)+(kn(t)==='book'?'<span class="tag blue">書</span>':'')+'</b><small>'+o.sub+'</small></span>'+(o.priceRight?'<span class="price">'+money(t.price)+'</span>':'')+'</button>'+(o.right||'')+'</div>';
 }
 function pendingSection(list){
  var h='<h2 class="sec">待結單</h2>';
@@ -349,17 +366,26 @@ function transitSection(list){
  });
  return h;
 }
+function wishSection(list){
+ var total=list.reduce(function(a,t){return a+(+t.price||0);},0);
+ return '<h2 class="sec">想買</h2><div class="card grp"><div class="grp-h"><div><b>想買清單</b><small>'+list.length+' 本・約 '+money(total)+'（還沒下單，不算進預算）</small></div></div>'+
+  list.map(function(t){
+   var sub=[t.brand,t.price?money(t.price):'',t.channel].filter(Boolean).join('・');
+   return row(t,{sub:esc(sub),right:'<button class="btn primary" data-act="wish-order" data-id="'+t.id+'">下單了</button>'});
+  }).join('')+'</div>';
+}
 function renderRoad(){
  var page=$('#pg-road'),st=page.scrollTop;
- var pend=S.toys.filter(function(t){return t.status==='pending';}),tr=S.toys.filter(function(t){return t.status==='transit';});
+ var pend=S.toys.filter(function(t){return t.status==='pending';}),tr=S.toys.filter(function(t){return t.status==='transit';}),wish=S.toys.filter(function(t){return t.status==='wish';});
  var h='';
  if(noStore)h+='<div class="banner">這個瀏覽器沒辦法儲存資料（可能是無痕模式），關掉就會消失。</div>';
  var bi=backupInfo();
  if(bi.due)h+='<div class="banner"><span>'+(bi.never?'還沒備份過喔':'已經 '+bi.days+' 天沒備份了')+'</span><button class="btn" data-act="settings">去備份</button></div>';
  h+=spendCard();
- if(!pend.length&&!tr.length)h+='<div class="empty">'+ICON.box+'目前沒有在路上的玩具<br>按右下角的＋新增</div>';
+ if(!pend.length&&!tr.length&&!wish.length)h+='<div class="empty">'+ICON.box+'目前沒有在路上的東西<br>按右下角的＋新增</div>';
  if(pend.length)h+=pendingSection(pend);
  if(tr.length)h+=transitSection(tr);
+ if(wish.length)h+=wishSection(wish);
  $('#road').innerHTML=h;page.scrollTop=st;
  updateSelBar();
 }
@@ -373,29 +399,78 @@ function updateSelBar(){
 function tile(t){
  return '<button class="tile" data-act="open" data-id="'+t.id+'">'+(t.thumb?'<img class="ph" src="'+esc(t.thumb)+'" alt="">':'<span class="ph" style="background:'+phColor(t)+'" aria-hidden="true">'+esc(Array.from(t.name||'?')[0])+'</span>')+'<b>'+esc(t.name)+'</b><small>'+esc(t.brand||'　')+'</small></button>';
 }
-function renderCabinet(){
- $('#cabseg').innerHTML='<button class="'+(cmode==='all'?'on':'')+'" data-act="cmode" data-v="all">全部</button><button class="'+(cmode==='brand'?'on':'')+'" data-act="cmode" data-v="brand">依品牌</button>';
- var all=S.toys.filter(function(t){return t.status==='arrived';});
- var q=$('#q').value.trim().toLowerCase();
+function renderShelf(kind){
+ if(kind==='book')return renderBook();
+ var K=KL[kind],isB=kind==='book',cm=cmodes[kind],unit=K.unit;
+ $(isB?'#bookseg':'#cabseg').innerHTML='<button class="'+(cm==='all'?'on':'')+'" data-act="cmode" data-k="'+kind+'" data-v="all">全部</button><button class="'+(cm==='brand'?'on':'')+'" data-act="cmode" data-k="'+kind+'" data-v="brand">'+(isB?'依出版社':'依品牌')+'</button>';
+ var all=S.toys.filter(function(t){return t.status==='arrived'&&kn(t)===kind;});
+ var q=$(isB?'#qb':'#q').value.trim().toLowerCase();
  var list=all.filter(function(t){return !q||[t.name,t.brand,t.channel,t.note].some(function(x){return (x||'').toLowerCase().indexOf(q)>=0;});});
  list.sort(function(a,b){return (b.arrivedDate||'').localeCompare(a.arrivedDate||'')||b.createdAt-a.createdAt;});
- var h='';
- if(!all.length)h='<div class="empty">'+ICON.box+'玩具櫃還是空的<br>玩具到貨後會出現在這裡<br>也可以按＋新增家裡已經有的玩具</div>';
- else if(!list.length)h='<div class="empty">找不到符合的玩具</div>';
+ var none=isB?'未填出版社':'未填品牌',h='';
+ if(!all.length)h='<div class="empty">'+ICON.box+(isB?'書櫃還是空的<br>書到貨後會出現在這裡<br>也可以按＋新增家裡已經有的書':'玩具櫃還是空的<br>玩具到貨後會出現在這裡<br>也可以按＋新增家裡已經有的玩具')+'</div>';
+ else if(!list.length)h='<div class="empty">找不到符合的'+K.item+'</div>';
  else{
-  h='<div class="hint" style="margin:12px 2px 0">'+(q?'找到 '+list.length+' 件（共 '+all.length+' 件）':'共 '+all.length+' 件')+'</div>';
-  if(cmode==='all')h+='<div class="grid" style="margin-top:10px">'+list.map(tile).join('')+'</div>';
+  h='<div class="hint" style="margin:12px 2px 0">'+(q?'找到 '+list.length+' '+unit+'（共 '+all.length+' '+unit+'）':'共 '+all.length+' '+unit)+'</div>';
+  if(cm==='all')h+='<div class="grid" style="margin-top:10px">'+list.map(tile).join('')+'</div>';
   else{
-   var g=groupBy(list,function(t){return t.brand||'未填品牌';});
-   h+=Array.from(g.keys()).sort(function(a,b){if(a==='未填品牌')return 1;if(b==='未填品牌')return -1;return cmpZh(a,b);}).map(function(k){
-    return '<div class="bh"><h2>'+esc(k)+'</h2><small>'+g.get(k).length+' 件</small></div><div class="grid">'+g.get(k).map(tile).join('')+'</div>';}).join('');
+   var g=groupBy(list,function(t){return t.brand||none;});
+   h+=Array.from(g.keys()).sort(function(a,b){if(a===none)return 1;if(b===none)return -1;return cmpZh(a,b);}).map(function(k){
+    return '<div class="bh"><h2>'+esc(k)+'</h2><small>'+g.get(k).length+' '+unit+'</small></div><div class="grid">'+g.get(k).map(tile).join('')+'</div>';}).join('');
   }
  }
- $('#cab').innerHTML=h;
+ $(isB?'#book':'#cab').innerHTML=h;
 }
+function bookSub(t){
+ var a=[];
+ if(t.brand)a.push(t.brand);
+ if(t.channel)a.push(t.channel);
+ var late=t.status==='borrowing'&&t.dueDate&&t.dueDate<todayStr();
+ var due=(t.status==='borrowing'||t.status==='reserved')&&t.dueDate?dateLabel(t.dueDate)+' 到期':'';
+ return esc((due?[due].concat(a):a).join('・'))+(late?'<span class="tag red">已過期</span>':'');
+}
+function renderBook(){
+ $('#bookmain').innerHTML=[['shelf','書櫃'],['list','待讀清單']].map(function(x){return '<button class="'+(bmain===x[0]?'on':'')+'" data-act="bmain" data-v="'+x[0]+'">'+x[1]+'</button>';}).join('');
+ var shelf=bmain==='shelf';$('#qb').hidden=!shelf;$('#bookseg').hidden=!shelf;
+ var books=S.toys.filter(function(t){return kn(t)==='book';}),h='';
+ if(!shelf){
+  var defs=[['home','家裡未讀',function(t){return t.status==='arrived'&&!t.read;}],['want','想借',function(t){return t.status==='want';}],['reserved','已預約',function(t){return t.status==='reserved';}],['borrowing','借閱中',function(t){return t.status==='borrowing';}],['returned','已還書',function(t){return t.status==='returned';}]];
+  h='<div class="chips" style="margin-top:0" role="group" aria-label="清單">'+defs.map(function(d){return '<button class="chip'+(blist===d[0]?' on':'')+'" data-act="blist" data-v="'+d[0]+'" aria-pressed="'+(blist===d[0])+'">'+d[1]+' '+books.filter(d[2]).length+'</button>';}).join('')+'</div>';
+  var cur=defs.filter(function(d){return d[0]===blist;})[0];
+  var l=books.filter(cur[2]);
+  if(blist==='borrowing')l.sort(function(a,b){return (a.dueDate||'9').localeCompare(b.dueDate||'9');});
+  var empty={home:'家裡的書都讀過了，或還沒有新增',want:'看到想借的書，按＋記下來',reserved:'目前沒有預約中的書',borrowing:'目前沒有借閱中的書',returned:'還書後會留在這裡當紀錄'}[blist];
+  if(!l.length)h+='<div class="empty">'+empty+'</div>';
+  else h+='<div class="card" style="margin-top:12px">'+l.map(function(t){
+   var right=t.status==='arrived'?'<button class="btn primary" data-act="b-read" data-id="'+t.id+'">讀過了</button>':(BNEXT[t.status]?'<button class="btn primary" data-act="b-next" data-id="'+t.id+'">'+BNEXT[t.status][1]+'</button>':'');
+   return row(t,{sub:bookSub(t),right:right});
+  }).join('')+'</div>';
+  $('#book').innerHTML=h;return;
+ }
+ var cm=cmodes.book,all=books.filter(function(t){return t.status==='arrived';});
+ $('#bookseg').innerHTML=[['all','全部 '+all.length],['unread','未讀'],['read','讀過'],['brand','依出版社']].map(function(x){return '<button class="'+(cm===x[0]?'on':'')+'" data-act="cmode" data-k="book" data-v="'+x[0]+'">'+x[1]+'</button>';}).join('');
+ var q=$('#qb').value.trim().toLowerCase();
+ var found=all.filter(function(t){return !q||[t.name,t.isbn,t.brand,t.channel,t.note].some(function(x){return (x||'').toLowerCase().indexOf(q)>=0;});});
+ var list=found.filter(function(t){return cm==='unread'?!t.read:(cm==='read'?!!t.read:true);});
+ list.sort(function(a,b){return (b.arrivedDate||'').localeCompare(a.arrivedDate||'')||b.createdAt-a.createdAt;});
+ var none='未填出版社';
+ if(!all.length)h='<div class="empty">'+ICON.box+'書櫃還是空的<br>書到貨後會出現在這裡<br>也可以按＋新增家裡已經有的書</div>';
+ else if(!list.length)h='<div class="empty">'+(q?'找不到符合的書':'這裡還沒有書')+'</div>';
+ else{
+  h='<div class="hint" style="margin:12px 2px 0">'+(q?'找到 '+list.length+' 本（共 '+all.length+' 本）':'共 '+list.length+' 本')+'</div>';
+  if(cm!=='brand')h+='<div class="grid" style="margin-top:10px">'+list.map(tile).join('')+'</div>';
+  else{
+   var g=groupBy(list,function(t){return t.brand||none;});
+   h+=Array.from(g.keys()).sort(function(a,b){if(a===none)return 1;if(b===none)return -1;return cmpZh(a,b);}).map(function(k){
+    return '<div class="bh"><h2>'+esc(k)+'</h2><small>'+g.get(k).length+' 本</small></div><div class="grid">'+g.get(k).map(tile).join('')+'</div>';}).join('');
+  }
+ }
+ $('#book').innerHTML=h;
+}
+function renderCabinet(){renderShelf('toy');renderShelf('book');}
 function render(){renderRoad();renderCabinet();}
 function setTab(t){
- tab=t;$('#pg-road').hidden=t!=='road';$('#pg-cab').hidden=t!=='cab';
+ tab=t;['road','cab','book'].forEach(function(k){$('#pg-'+k).hidden=t!==k;});
  document.querySelectorAll('.tab').forEach(function(b){if(b.dataset.t===t)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
  updateSelBar();
 }
@@ -407,7 +482,8 @@ function arrive(ids){
   t.status='arrived';t.arrivedDate=todayStr();if(t.pay==='cod')t.paid=true;saveToy(t);});
  if(!snap.length)return;
  sel.clear();selMode=false;render();closeAll();
- toast(snap.length+' 件收進玩具櫃了',function(){
+ var nb=snap.filter(function(s){return kn(s.t)==='book';}).length;
+ toast(snap.length+' 件收進'+(nb===0?'玩具櫃':(nb===snap.length?'書櫃':'櫃子'))+'了',function(){
   snap.forEach(function(s){s.t.status='transit';s.t.arrivedDate='';s.t.paid=s.paid;saveToy(s.t);});render();
  });
 }
@@ -426,27 +502,41 @@ function openMoveEta(ids){
 /* ---------- 詳細 ---------- */
 function openDetail(id){
  var t=byId(id);if(!t)return;
+ var K=KL[kn(t)],isB=kn(t)==='book';
  var b=t.batchId&&S.batches.find(function(x){return x.id===t.batchId;});
- var st=t.status==='pending'?'待結單':t.status==='transit'?'等待到貨':(t.owned?'原本就在家':'已到貨');
+ var flow=t.status==='pending'||t.status==='transit'||(t.status==='arrived'&&!t.owned);
+ var st=t.status==='arrived'?(t.owned?'原本就在家':'已到貨'):BLABEL[t.status];
+ if(isB&&t.status==='arrived')st+=t.read?'・讀過':'・未讀';
  var rows=[['狀態',st]];
- if(t.brand)rows.push(['品牌',esc(t.brand)]);
- rows.push(['價格',t.price||!t.owned?money(t.price):'—']);
+ if(t.brand)rows.push([K.brand,esc(t.brand)]);
+ if(isB&&t.isbn)rows.push(['ISBN',esc(t.isbn)]);
+ if(!isBorrow(t.status))rows.push(['價格',(t.price||flow)?money(t.price):'—']);
  if(t.channel)rows.push(['通路',esc(t.channel)]);
- if(!t.owned){
+ if(flow){
   rows.push(['付款',esc(t.pay?PAY[t.pay]:'')+(t.status==='pending'?'':(t.paid?'（已付款）':'（尚未付款）'))]);
   if(t.orderDate)rows.push(['下單日',dateLabel(t.orderDate)]);
   if(b){rows.push(['結帳日',dateLabel(b.date)]);var n=S.toys.filter(function(x){return x.batchId===b.id;}).length;rows.push(['運費',money(b.shipping)+'（這次結單共 '+n+' 件，算在 '+(+monthOf(b.date).slice(5))+' 月）']);}
   else if(t.shipping)rows.push(['運費',money(t.shipping)+'（算在下單月份）']);
   if(t.status==='arrived')rows.push(['到貨日',dateLabel(t.arrivedDate)]);
   else rows.push(['預計到貨',esc(monthLabel(t.eta))+(t.eta&&t.eta<curMonth()?'<span class="tag red">延期</span>':'')]);
- }else{
+ }else if(t.owned){
   rows.push(['預算',t.countInBudget?'有算進 '+(+monthOf(t.orderDate).slice(5))+' 月花費':'不算進預算']);
+ }else if(t.status==='wish'){
+  rows.push(['預算','還沒下單，不算進預算']);
+ }else{
+  if(t.dueDate)rows.push(['到期日',dateLabel(t.dueDate)+(t.status==='borrowing'&&t.dueDate<todayStr()?'<span class="tag red">已過期</span>':'')]);
+  rows.push(['預算','借閱的書不算進預算']);
  }
  if(t.note)rows.push(['備註','<span style="white-space:pre-line">'+esc(t.note)+'</span>']);
  var body=(t.photo?'<div class="dphoto"><img src="'+esc(t.photo)+'" alt="'+esc(t.name)+'"></div>':'<div class="dphoto ph" style="background:'+phColor(t)+'" aria-hidden="true">'+esc(Array.from(t.name)[0])+'</div>')+
   '<h2 style="font-size:23px;overflow-wrap:anywhere">'+esc(t.name)+'</h2><dl class="info">'+rows.map(function(r){return '<dt>'+r[0]+'</dt><dd>'+r[1]+'</dd>';}).join('')+'</dl>'+(b?'<button class="btn ghost" data-act="d-batch" data-id="'+t.id+'" style="width:100%">修改這次結單（運費、付款方式、日期）</button>':'');
- var foot=(t.status==='transit'?'<button class="btn big green" data-act="d-arrive" data-id="'+t.id+'" style="flex-basis:100%">到貨了</button>':'')+'<button class="btn" data-act="d-edit" data-id="'+t.id+'">編輯</button><button class="btn danger" data-act="d-del" data-id="'+t.id+'">刪除</button>';
- openSheet({title:'玩具資料',body:body,footer:foot});
+ var foot='';
+ if(t.status==='transit')foot+='<button class="btn big green" data-act="d-arrive" data-id="'+t.id+'" style="flex-basis:100%">到貨了</button>';
+ if(t.status==='wish')foot+='<button class="btn big green" data-act="wish-order" data-id="'+t.id+'" style="flex-basis:100%">下單了</button>';
+ if(BNEXT[t.status])foot+='<button class="btn big green" data-act="b-next" data-id="'+t.id+'" style="flex-basis:100%">'+BNEXT[t.status][1]+'</button>';
+ if(isB&&t.status==='arrived')foot+='<button class="btn big" data-act="b-read" data-id="'+t.id+'" style="flex-basis:100%">'+(t.read?'改回未讀':'標記為讀過')+'</button>';
+ foot+='<button class="btn" data-act="d-edit" data-id="'+t.id+'">編輯</button><button class="btn danger" data-act="d-del" data-id="'+t.id+'">刪除</button>';
+ openSheet({title:isB?'書籍資料':'玩具資料',body:body,footer:foot});
 }
 async function delToy(id){
  var t=byId(id);if(!t)return;
@@ -462,10 +552,10 @@ async function delToy(id){
 
 /* ---------- 新增 / 編輯表單 ---------- */
 function suggestions(kind,q){
- var seen=new Map();
- S.toys.forEach(function(t){var v=(t[kind]||'').trim();if(!v)return;if(!seen.has(v)||seen.get(v)<t.createdAt)seen.set(v,t.createdAt);});
+ var fk=FORM.f.kind,seen=new Map();
+ S.toys.forEach(function(t){if(kn(t)!==fk)return;var v=(t[kind]||'').trim();if(!v)return;if(!seen.has(v)||seen.get(v)<t.createdAt)seen.set(v,t.createdAt);});
  var recent=Array.from(seen.entries()).sort(function(a,b){return b[1]-a[1];}).map(function(x){return x[0];});
- var pins=S.settings[kind==='brand'?'brands':'channels'];
+ var pins=S.settings[kind==='brand'?(fk==='book'?'publishers':'brands'):(fk==='book'?'bookChannels':'channels')]||[];
  var all=recent.concat(pins.filter(function(p){return recent.indexOf(p)<0;}));
  q=(q||'').trim().toLowerCase();
  if(q)all=all.filter(function(v){return v.toLowerCase().indexOf(q)>=0;});
@@ -477,12 +567,22 @@ function chipsHTML(kind){
 }
 function fieldIn(label,id,inner){return '<label class="lbl" for="'+id+'">'+label+'</label>'+inner;}
 function formBody(){
- var f=FORM.f,ed=FORM.editing,st=ed?ed.status:'new',batched=!!(ed&&ed.batchId),order=f.mode==='order';
+ var f=FORM.f,ed=FORM.editing,mode=f.mode,isB=f.kind==='book',K=KL[f.kind];
+ var flowEd=!!ed&&(ed.status==='pending'||ed.status==='transit'||(ed.status==='arrived'&&!ed.owned));
+ var st=flowEd?ed.status:'new',batched=!!(ed&&ed.batchId);
+ var order=mode==='order',wish=mode==='wish',borrow=isBorrow(mode),home=mode==='home';
  var h='';
- if(!ed)h+='<div class="seg big" role="radiogroup" aria-label="類型"><button type="button" role="radio" aria-checked="'+order+'" class="'+(order?'on':'')+'" data-act="f-mode" data-v="order">新下單</button><button type="button" role="radio" aria-checked="'+!order+'" class="'+(!order?'on':'')+'" data-act="f-mode" data-v="home">已經在家</button></div>';
- h+=fieldIn('品牌','f-brand','<input id="f-brand" class="inp" data-f="brand" value="'+esc(f.brand)+'" autocomplete="off"><div class="chips" id="chips-brand">'+chipsHTML('brand')+'</div>');
- h+=fieldIn('品名','f-name','<input id="f-name" class="inp" data-f="name" value="'+esc(f.name)+'" autocomplete="off">');
- h+=fieldIn(order?'價格':'價格（選填）','f-price','<input id="f-price" class="inp" data-f="price" inputmode="numeric" value="'+esc(f.price)+'" placeholder="元" autocomplete="off" style="font-size:22px;height:52px;border-color:var(--accent)">');
+ if(!ed)h+='<div class="seg big" role="radiogroup" aria-label="種類" style="margin-bottom:8px"><button type="button" role="radio" aria-checked="'+(f.kind==='toy')+'" class="'+(f.kind==='toy'?'on':'')+'" data-act="f-kind" data-v="toy">玩具</button><button type="button" role="radio" aria-checked="'+(f.kind==='book')+'" class="'+(f.kind==='book'?'on':'')+'" data-act="f-kind" data-v="book">書</button></div>';
+ if(!ed||(isB&&!flowEd)){
+  if(isB){
+   var ms=['wish','order','home','want','reserved','borrowing'];if(ed&&ed.status==='returned')ms.push('returned');
+   h+='<div class="lbl" id="md-l" style="margin-top:4px">這本書現在是…</div><div class="chips" style="margin-top:0" role="radiogroup" aria-labelledby="md-l">'+ms.map(function(m){return '<button type="button" class="chip" role="radio" aria-checked="'+(mode===m)+'" data-act="f-mode" data-v="'+m+'">'+MODELBL[m]+'</button>';}).join('')+'</div>';
+  }else h+='<div class="seg big" role="radiogroup" aria-label="類型"><button type="button" role="radio" aria-checked="'+order+'" class="'+(order?'on':'')+'" data-act="f-mode" data-v="order">新下單</button><button type="button" role="radio" aria-checked="'+!order+'" class="'+(!order?'on':'')+'" data-act="f-mode" data-v="home">已經在家</button></div>';
+ }
+ h+=fieldIn(K.brand,'f-brand','<input id="f-brand" class="inp" data-f="brand" value="'+esc(f.brand)+'" autocomplete="off"><div class="chips" id="chips-brand">'+chipsHTML('brand')+'</div>');
+ h+=fieldIn(K.name,'f-name','<input id="f-name" class="inp" data-f="name" value="'+esc(f.name)+'" autocomplete="off">');
+ if(isB)h+=fieldIn('ISBN（選填）','f-isbn','<input id="f-isbn" class="inp" data-f="isbn" inputmode="numeric" value="'+esc(f.isbn)+'" autocomplete="off">');
+ if(!borrow)h+=fieldIn(order?'價格':(wish?'價格（預估，選填）':'價格（選填）'),'f-price','<input id="f-price" class="inp" data-f="price" inputmode="numeric" value="'+esc(f.price)+'" placeholder="元" autocomplete="off" style="font-size:22px;height:52px;border-color:var(--accent)">');
  h+='<div class="live pill none" id="live"></div>';
  h+=fieldIn(order?'通路':'通路（選填）','f-channel','<input id="f-channel" class="inp" data-f="channel" value="'+esc(f.channel)+'" autocomplete="off"><div class="chips" id="chips-channel">'+chipsHTML('channel')+'</div>');
  if(order&&!batched){
@@ -491,15 +591,18 @@ function formBody(){
   h+='<div class="lbl" id="pay-l">付款方式</div><div class="chips" style="margin-top:0" role="radiogroup" aria-labelledby="pay-l">'+opts.map(function(o){return '<button type="button" class="chip" role="radio" aria-checked="'+(f.pay===o[0])+'" data-act="f-pay" data-v="'+o[0]+'">'+o[1]+'</button>';}).join('')+'</div>';
   h+='<p class="hint">'+(f.pay==='unpaid'?'團購喊單先選這個，團主結單時再按「結單」。':'送出後直接進「等待到貨」。')+'</p>';
  }
- if(order||f.countInBudget){
+ if(order||(home&&f.countInBudget)){
   h+=fieldIn(order?'下單日':'購買日期（算在這個月）','f-date','<input id="f-date" type="date" class="inp" data-f="orderDate" value="'+esc(f.orderDate)+'">');
  }
  if(order){
   if(st==='arrived')h+=fieldIn('到貨日期','f-arr','<input id="f-arr" type="date" class="inp" data-f="arrivedDate" value="'+esc(f.arrivedDate)+'">');
   else h+=fieldIn('預計到貨月份','f-eta','<select id="f-eta" class="inp" data-f="eta">'+etaOptions(f.eta)+'</select>');
   if(!batched&&f.pay!=='unpaid')h+=fieldIn('運費（選填，這件單獨付的）','f-ship','<input id="f-ship" class="inp" data-f="shipping" inputmode="numeric" value="'+esc(f.shipping)+'" placeholder="元，算在下單月份" autocomplete="off">');
- }else{
-  h+='<div class="lbl">算進本月花費？</div><button type="button" class="chip" role="switch" aria-checked="'+f.countInBudget+'" data-act="f-count" style="min-width:120px">'+(f.countInBudget?'有，算進預算':'不算')+'</button><p class="hint">已經在家的玩具預設不算進預算。</p>';
+ }
+ if(borrow)h+=fieldIn('到期日（選填）','f-due','<input id="f-due" type="date" class="inp" data-f="dueDate" value="'+esc(f.dueDate)+'">');
+ if(home){
+  h+='<div class="lbl">算進本月花費？</div><button type="button" class="chip" role="switch" aria-checked="'+f.countInBudget+'" data-act="f-count" style="min-width:120px">'+(f.countInBudget?'有，算進預算':'不算')+'</button><p class="hint">已經在家的東西預設不算進預算。</p>';
+  if(isB)h+='<div class="lbl">讀過了嗎？</div><button type="button" class="chip" role="switch" aria-checked="'+f.read+'" data-act="f-read" style="min-width:120px">'+(f.read?'讀過了':'還沒讀')+'</button>';
  }
  h+='<div class="lbl">照片（選填）</div><div class="photo-prev" id="photo-prev">'+photoPrev()+'</div><div class="photo-btns"><label class="btn" for="f-photo">拍照／選照片</label><input class="sr" type="file" id="f-photo" accept="image/*">'+(f.photo?'<button type="button" class="btn" data-act="f-photo-clear">移除</button>':'')+'</div>';
  h+=fieldIn('備註（選填）','f-note','<textarea id="f-note" class="inp" data-f="note" rows="3">'+esc(f.note)+'</textarea>');
@@ -507,31 +610,41 @@ function formBody(){
 }
 function photoPrev(){return FORM.f.photo?'<img src="'+esc(FORM.f.photo)+'" alt="已選照片">':ICON.cam;}
 function formFooter(){
- var f=FORM.f,ed=FORM.editing;
- var label=ed?'儲存':(f.mode==='order'?(f.pay==='unpaid'?'送出，進入待結單':'送出，進入等待到貨'):'放進玩具櫃');
+ var f=FORM.f,ed=FORM.editing,mode=f.mode;
+ var flowEd=!!ed&&(ed.status==='pending'||ed.status==='transit'||(ed.status==='arrived'&&!ed.owned));
+ var label;
+ if(mode==='order')label=flowEd?'儲存':(f.pay==='unpaid'?'送出，進入待結單':'送出，進入等待到貨');
+ else if(mode==='wish')label=ed?'儲存':'加入想買';
+ else if(isBorrow(mode))label=ed?'儲存':'記下來';
+ else label=ed?'儲存':'放進'+KL[f.kind].shelf;
  return '<button class="btn big primary" data-act="f-save">'+label+'</button>';
 }
 function reForm(){var y=FORM.sheet.body.scrollTop;FORM.sheet.body.innerHTML=formBody();FORM.sheet.foot.innerHTML=formFooter();FORM.sheet.body.scrollTop=y;updateLive();}
 function updateLive(){
  var el=$('#live');if(!el||!FORM)return;
- var f=FORM.f,ed=FORM.editing,order=f.mode==='order';
- if(!order&&!f.countInBudget){el.hidden=true;return;}
+ var f=FORM.f,ed=FORM.editing,mode=f.mode,order=mode==='order',wish=mode==='wish';
+ if(isBorrow(mode)){el.hidden=false;el.className='live pill none';el.textContent='借閱的書不算進預算';return;}
+ if(mode==='home'&&!f.countInBudget){el.hidden=true;return;}
  el.hidden=false;
- var m=monthOf(f.orderDate)||curMonth(),label=m===curMonth()?'本月':monthLabel(m);
+ var m=wish?curMonth():(monthOf(f.orderDate)||curMonth()),label=m===curMonth()?'本月':monthLabel(m);
  var base=monthSpend(m,ed&&ed.id).total,price=num(f.price);
  var ship=(order&&f.pay!=='unpaid'&&!(ed&&ed.batchId))?num(f.shipping):0;
- var b=S.settings.budget;
+ var b=S.settings.budget,pre=wish?'如果這個月買，':'';
  if(!b){el.className='live pill none';el.textContent=label+'目前已花 '+money(base)+'。到設定填每月預算，這裡就會算出還剩多少。';return;}
  var after=base+price+ship;
  el.className='live pill '+level(after,b);
- el.textContent=(price+ship)>0?leftText('買完'+label,after,b):label+'目前還剩 '+money(b-base);
+ el.textContent=(price+ship)>0?pre+leftText('買完'+label,after,b):label+'目前還剩 '+money(b-base);
 }
-function openToyForm(id,defMode){
+function openToyForm(id,defMode,defKind){
  var ed=id?byId(id):null,f;
- if(ed)f={mode:ed.owned?'home':'order',brand:ed.brand,name:ed.name,price:ed.price?String(ed.price):(ed.owned?'':'0'),channel:ed.channel,pay:ed.pay||'unpaid',orderDate:ed.orderDate||todayStr(),eta:ed.eta||'',shipping:ed.shipping?String(ed.shipping):'',arrivedDate:ed.arrivedDate||todayStr(),photo:ed.photo,thumb:ed.thumb,note:ed.note,countInBudget:!!ed.countInBudget};
- else f={mode:defMode||'order',brand:'',name:'',price:'',channel:'',pay:'unpaid',orderDate:todayStr(),eta:addMonths(curMonth(),1),shipping:'',arrivedDate:todayStr(),photo:'',thumb:'',note:'',countInBudget:false};
+ if(ed){
+  var m=ed.owned?'home':(ed.status==='wish'?'wish':(isBorrow(ed.status)?ed.status:'order'));
+  f={kind:kn(ed),mode:m,brand:ed.brand,name:ed.name,isbn:ed.isbn||'',read:!!ed.read,dueDate:ed.dueDate||'',price:ed.price?String(ed.price):(ed.owned||m!=='order'?'':'0'),channel:ed.channel,pay:ed.pay||'unpaid',orderDate:ed.orderDate||todayStr(),eta:ed.eta||(ed.status==='wish'?addMonths(curMonth(),1):''),shipping:ed.shipping?String(ed.shipping):'',arrivedDate:ed.arrivedDate||todayStr(),photo:ed.photo,thumb:ed.thumb,note:ed.note,countInBudget:!!ed.countInBudget};
+  if(defMode)f.mode=defMode;
+ }else f={kind:defKind||'toy',mode:defMode||'order',brand:'',name:'',isbn:'',read:false,dueDate:'',price:'',channel:'',pay:'unpaid',orderDate:todayStr(),eta:addMonths(curMonth(),1),shipping:'',arrivedDate:todayStr(),photo:'',thumb:'',note:'',countInBudget:false};
+ if(!ed&&isBorrow(f.mode)&&!f.channel)f.channel='圖書館';
  FORM={f:f,editing:ed,dirty:false,sheet:null};
- FORM.sheet=openSheet({title:ed?'編輯玩具':'新增玩具',body:formBody(),footer:formFooter(),dismiss:false,closeAct:'f-cancel'});
+ FORM.sheet=openSheet({title:ed?'編輯'+KL[f.kind].item:'新增玩具或書',body:formBody(),footer:formFooter(),dismiss:false,closeAct:'f-cancel'});
  FORM.sheet.onClose=function(){FORM=null;};
  updateLive();
 }
@@ -546,38 +659,52 @@ async function onPhoto(file){
  }catch(e){toast('這張照片讀不了，換一張試試');if(prev)prev.innerHTML=photoPrev();}
 }
 function saveForm(){
- var f=FORM.f,ed=FORM.editing,order=f.mode==='order',batched=!!(ed&&ed.batchId);
+ var f=FORM.f,ed=FORM.editing,mode=f.mode,isB=f.kind==='book';
+ var order=mode==='order',borrow=isBorrow(mode);
+ var flowEd=!!ed&&(ed.status==='pending'||ed.status==='transit'||(ed.status==='arrived'&&!ed.owned));
+ var batched=!!(ed&&ed.batchId),prev=ed?ed.status:null;
  function bad(m,id){toast(m);var el=$('#'+id);if(el)el.focus();}
- if(!f.name.trim())return bad('請輸入品名','f-name');
+ if(!f.name.trim())return bad('請輸入'+KL[f.kind].name,'f-name');
  if(order){if(String(f.price).trim()==='')return bad('請輸入價格','f-price');if(!f.channel.trim())return bad('請輸入通路','f-channel');}
- var t=ed||{id:uid(),createdAt:Date.now(),batchId:'',checkoutDate:'',shipping:0,eta:'',arrivedDate:'',orderDate:'',pay:'',paid:false,countInBudget:false};
- t.name=f.name.trim();t.brand=f.brand.trim();t.price=num(f.price);t.channel=f.channel.trim();t.note=f.note.trim();t.photo=f.photo;t.thumb=f.thumb;
- if(!order){
-  t.owned=true;t.status='arrived';t.countInBudget=f.countInBudget;
-  t.orderDate=f.countInBudget?(f.orderDate||todayStr()):(ed?ed.orderDate||'':'');
-  if(!ed)t.arrivedDate=todayStr();
+ var t=ed||{id:uid(),kind:f.kind,createdAt:Date.now(),batchId:'',checkoutDate:'',shipping:0,eta:'',arrivedDate:'',orderDate:'',pay:'',paid:false,countInBudget:false,isbn:'',read:false,dueDate:''};
+ t.name=f.name.trim();t.brand=f.brand.trim();t.channel=f.channel.trim();t.note=f.note.trim();t.photo=f.photo;t.thumb=f.thumb;
+ t.isbn=isB?f.isbn.trim():'';
+ if(mode==='wish'){
+  t.owned=false;t.status='wish';t.price=num(f.price);t.pay='';t.paid=false;t.countInBudget=false;t.orderDate='';t.eta='';t.shipping=0;t.dueDate='';t.read=false;t.arrivedDate='';
+ }else if(borrow){
+  t.owned=false;t.status=mode;t.price=0;t.pay='';t.paid=false;t.countInBudget=false;t.orderDate='';t.eta='';t.shipping=0;t.dueDate=f.dueDate;t.read=false;t.arrivedDate='';
+ }else if(mode==='home'){
+  t.owned=true;t.status='arrived';t.price=num(f.price);t.countInBudget=f.countInBudget;t.pay='';t.paid=false;t.eta='';t.shipping=0;t.dueDate='';t.read=isB?f.read:false;
+  t.orderDate=f.countInBudget?(f.orderDate||todayStr()):(ed&&ed.owned?ed.orderDate||'':'');
+  if(!ed||ed.status!=='arrived')t.arrivedDate=todayStr();
  }else{
-  t.owned=false;t.countInBudget=false;t.orderDate=f.orderDate||todayStr();
+  t.owned=false;t.countInBudget=false;t.price=num(f.price);t.orderDate=f.orderDate||todayStr();t.dueDate='';
+  if(!flowEd){t.arrivedDate='';t.read=false;}
   if(!batched){
    t.pay=f.pay;t.shipping=f.pay==='unpaid'?0:num(f.shipping);
-   if(!ed)t.status=f.pay==='unpaid'?'pending':'transit';
+   if(!flowEd)t.status=f.pay==='unpaid'?'pending':'transit';
    else if(t.status==='pending'&&f.pay!=='unpaid')t.status='transit';
    t.paid=f.pay==='card'||f.pay==='atm'||(f.pay==='cod'&&t.status==='arrived');
   }
   if(t.status==='arrived')t.arrivedDate=f.arrivedDate||todayStr();else t.eta=f.eta;
  }
  if(!ed)S.toys.push(t);
- saveToy(t);FORM.dirty=false;closeAll();render();
- if(ed)toast('已儲存');
- else if(t.owned){setTab('cab');toast('已放進玩具櫃');}
- else{setTab('road');toast(t.status==='pending'?'已加入待結單':'已加入等待到貨');}
+ saveToy(t);FORM.dirty=false;closeAll();
+ var msg=ed?'已儲存':'已新增';
+ if(ed&&prev==='wish'&&(t.status==='pending'||t.status==='transit')){msg='已下單，記在「在路上」';setTab('road');}
+ else if(!ed){
+  if(t.status==='wish'){setTab('road');msg='已加入想買';}
+  else if(isBorrow(t.status)){setTab('book');bmain='list';blist=t.status;msg='已記下';}
+  else if(t.owned){setTab(isB?'book':'cab');if(isB)bmain='shelf';msg='已放進'+KL[f.kind].shelf;}
+  else{setTab('road');msg=t.status==='pending'?'已加入待結單':'已加入等待到貨';}
+ }
+ render();toast(msg);
 }
-
 /* ---------- 結單 ---------- */
 function ckItems(){return S.toys.filter(function(t){return t.status==='pending'&&(t.channel||'未填通路')===CK.ch;});}
 function ckBody(){
  var items=ckItems();
- return '<div class="card">'+items.map(function(t){return '<label class="ck-item"><input type="checkbox" data-ckid="'+t.id+'"'+(CK.ids.has(t.id)?' checked':'')+'><span>'+esc(t.name)+(t.brand?'<small style="display:block;color:var(--muted);font-size:15px">'+esc(t.brand)+'</small>':'')+'</span><b>'+money(t.price)+'</b></label>';}).join('')+'</div>'+
+ return '<div class="card">'+items.map(function(t){return '<label class="ck-item"><input type="checkbox" data-ckid="'+t.id+'"'+(CK.ids.has(t.id)?' checked':'')+'><span>'+esc(t.name)+(kn(t)==='book'?'<span class="tag blue">書</span>':'')+(t.brand?'<small style="display:block;color:var(--muted);font-size:15px">'+esc(t.brand)+'</small>':'')+'</span><b>'+money(t.price)+'</b></label>';}).join('')+'</div>'+
  '<div class="lbl" id="ckpay-l">付款方式</div><div class="chips" style="margin-top:0" role="radiogroup" aria-labelledby="ckpay-l">'+[['card','信用卡'],['atm','ATM 轉帳'],['cod','貨到付款']].map(function(o){return '<button type="button" class="chip" role="radio" aria-checked="'+(CK.pay===o[0])+'" data-act="ck-pay" data-v="'+o[0]+'">'+o[1]+'</button>';}).join('')+'</div>'+
  fieldIn('結帳日期','ck-date','<input id="ck-date" type="date" class="inp" data-ck="date" value="'+esc(CK.date)+'">')+
  fieldIn('這次的運費（沒有就留空）','ck-ship','<input id="ck-ship" class="inp" data-ck="shipping" inputmode="numeric" value="'+esc(CK.shipping)+'" placeholder="元" autocomplete="off">')+
@@ -617,11 +744,11 @@ function openBatchEdit(toyId){
 function dataSize(){var n=0;S.toys.forEach(function(t){n+=(t.photo.length+t.thumb.length);});return n*0.75/1048576;}
 function settingsBody(){
  var st=S.settings,bi=backupInfo();
- function pins(kind){var arr=st[kind==='brand'?'brands':'channels'];return arr.map(function(v){return '<span class="chip pin">'+esc(v)+'<button data-act="pin-del" data-kind="'+kind+'" data-v="'+esc(v)+'" aria-label="移除 '+esc(v)+'">×</button></span>';}).join('');}
- return '<div class="card"><label class="lbl" style="margin-top:0" for="s-budget">每月玩具預算（元）</label><input id="s-budget" class="inp" inputmode="numeric" data-s="budget" value="'+(st.budget||'')+'" placeholder="例如 3000" autocomplete="off"><p class="hint" id="s-saved">玩具算在下單的月份，運費算在結帳的月份。</p></div>'+
- ['channel','brand'].map(function(k){var nm=k==='channel'?'常用通路':'常買品牌';return '<div class="card"><b>'+nm+'</b><p class="hint">新增玩具時會出現在快速點選裡，用過的也會自動記住。</p><div class="chips">'+pins(k)+'</div><div class="addrow"><input id="s-add-'+k+'" class="inp" placeholder="輸入'+(k==='channel'?'通路':'品牌')+'名稱" aria-label="新增'+nm+'" autocomplete="off"><button class="btn" data-act="pin-add" data-kind="'+k+'">加入</button></div></div>';}).join('')+
+ function pins(kind){var arr=st[pinKey(kind)];return arr.map(function(v){return '<span class="chip pin">'+esc(v)+'<button data-act="pin-del" data-kind="'+kind+'" data-v="'+esc(v)+'" aria-label="移除 '+esc(v)+'">×</button></span>';}).join('');}
+ return '<div class="card"><label class="lbl" style="margin-top:0" for="s-budget">每月預算（元，玩具和書一起算）</label><input id="s-budget" class="inp" inputmode="numeric" data-s="budget" value="'+(st.budget||'')+'" placeholder="例如 3000" autocomplete="off"><label class="lbl" for="s-warn">花到幾 % 開始變色提醒</label><input id="s-warn" class="inp" inputmode="numeric" data-s="warn" value="'+(st.warn||80)+'" autocomplete="off"><p class="hint" id="s-saved">玩具和書的花費算在下單的月份，運費算在結帳的月份。</p></div>'+
+ ['channel','brand','bookchannel','publisher'].map(function(k){var nm=PINNAME[k][0];return '<div class="card"><b>'+nm+'</b><p class="hint">新增時會出現在快速點選裡，用過的也會自動記住。</p><div class="chips">'+pins(k)+'</div><div class="addrow"><input id="s-add-'+k+'" class="inp" placeholder="輸入'+PINNAME[k][1]+'名稱" aria-label="新增'+nm+'" autocomplete="off"><button class="btn" data-act="pin-add" data-kind="'+k+'">加入</button></div></div>';}).join('')+
  '<div class="card"><b>備份</b><p class="hint" style="margin-bottom:10px">'+(st.backupAt?'上次備份：'+dateLabel(todayOf(st.backupAt))+'（'+bi.days+' 天前）':'還沒備份過')+'</p><div style="display:flex;gap:8px"><button class="btn primary" style="flex:1" data-act="export">匯出備份</button><label class="btn" style="flex:1" for="s-import">匯入備份</label><input class="sr" type="file" id="s-import" accept=".json,.txt,application/json,text/plain"></div><p class="hint" style="margin-top:10px">備份檔包含所有玩具資料和照片。換手機、清除瀏覽器資料前，請先匯出。iPhone 會跳出分享選單，選「儲存到檔案」就好。</p></div>'+
- '<p class="hint" style="text-align:center;margin-top:4px">共 '+S.toys.length+' 件玩具・資料約 '+dataSize().toFixed(1)+' MB</p>';
+ '<p class="hint" style="text-align:center;margin-top:4px">玩具 '+S.toys.filter(function(t){return kn(t)==='toy';}).length+' 件・書 '+S.toys.filter(function(t){return kn(t)==='book';}).length+' 本・資料約 '+dataSize().toFixed(1)+' MB</p>';
 }
 function todayOf(iso){var d=new Date(iso);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
 function openSettings(){
@@ -665,13 +792,19 @@ async function importBackup(file){
 var A={
  'tab':function(el){setTab(el.dataset.t);},
  'settings':function(){openSettings();},
- 'add':function(){openToyForm(null,tab==='cab'?'home':'order');},
+ 'add':function(){var kind='toy',mode='order';if(tab==='cab')mode='home';if(tab==='book'){kind='book';mode=bmain==='list'?(blist==='home'?'home':blist):'home';}openToyForm(null,mode,kind);},
+ 'bmain':function(el){bmain=el.dataset.v;renderBook();},
+ 'blist':function(el){blist=el.dataset.v;renderBook();},
+ 'wish-order':function(el){var id=el.dataset.id;closeAll();openToyForm(id,'order');},
+ 'b-next':function(el){var t=byId(el.dataset.id);if(!t||!BNEXT[t.status])return;t.status=BNEXT[t.status][0];saveToy(t);closeAll();render();toast({reserved:'移到「已預約」',borrowing:'移到「借閱中」',returned:'移到「已還書」'}[t.status]);},
+ 'b-read':function(el){var t=byId(el.dataset.id);if(!t)return;t.read=!t.read;saveToy(t);closeAll();render();toast(t.read?'標記為讀過':'改回未讀');},
+ 'f-read':function(){FORM.f.read=!FORM.f.read;FORM.dirty=true;reForm();},
  'open':function(el){openDetail(el.dataset.id);},
  'tog':function(el){var id=el.dataset.id;if(sel.has(id))sel.delete(id);else sel.add(id);renderRoad();},
  'arrive1':function(el){arrive([el.dataset.id]);},
  'checkout':function(el){openCheckout(el.dataset.ch);},
  'tmode':function(el){tmode=el.dataset.v;renderRoad();},
- 'cmode':function(el){cmode=el.dataset.v;renderCabinet();},
+ 'cmode':function(el){cmodes[el.dataset.k]=el.dataset.v;renderShelf(el.dataset.k);},
  'fold':function(el){var k=el.dataset.key;if(collapsed.has(k))collapsed.delete(k);else collapsed.add(k);renderRoad();},
  'selmode':function(){selMode=!selMode;sel.clear();renderRoad();},
  'selgrp':function(el){var ids=groupIds[el.dataset.key]||[];var all=ids.every(function(i){return sel.has(i);});ids.forEach(function(i){if(all)sel.delete(i);else sel.add(i);});renderRoad();},
@@ -686,7 +819,8 @@ var A={
  'd-batch':function(el){openBatchEdit(el.dataset.id);},
  'f-cancel':cancelForm,
  'f-save':function(){saveForm();},
- 'f-mode':function(el){FORM.f.mode=el.dataset.v;FORM.dirty=true;reForm();},
+ 'f-kind':function(el){FORM.f.kind=el.dataset.v;if(FORM.f.kind==='toy'&&['order','home'].indexOf(FORM.f.mode)<0)FORM.f.mode='order';FORM.dirty=true;reForm();},
+ 'f-mode':function(el){var prev=FORM.f.mode,v=el.dataset.v;FORM.f.mode=v;if(isBorrow(v)&&!FORM.f.channel)FORM.f.channel='圖書館';if(!isBorrow(v)&&isBorrow(prev)&&FORM.f.channel==='圖書館')FORM.f.channel='';FORM.dirty=true;reForm();},
  'f-pay':function(el){FORM.f.pay=el.dataset.v;FORM.dirty=true;reForm();},
  'f-count':function(){FORM.f.countInBudget=!FORM.f.countInBudget;FORM.dirty=true;reForm();},
  'f-photo-clear':function(){FORM.f.photo='';FORM.f.thumb='';FORM.dirty=true;reForm();},
@@ -697,8 +831,8 @@ var A={
  'be-ok':function(){var s=SHEETS[SHEETS.length-1],b=s.batch;b.pay=s.f.pay;b.date=$('#be-date').value||b.date;b.shipping=num($('#be-ship').value);
   S.toys.forEach(function(t){if(t.batchId===b.id){t.pay=b.pay;t.checkoutDate=b.date;t.paid=(t.status==='arrived')||b.pay!=='cod';saveToy(t);}});
   saveMeta();closeAll();render();toast('已更新這次結單');},
- 'pin-add':function(el){var k=el.dataset.kind,inp=$('#s-add-'+k),v=inp.value.trim();if(!v)return;var arr=S.settings[k==='brand'?'brands':'channels'];if(arr.indexOf(v)<0)arr.push(v);saveMeta();refreshSettings();},
- 'pin-del':function(el){var k=el.dataset.kind,key=k==='brand'?'brands':'channels';S.settings[key]=S.settings[key].filter(function(x){return x!==el.dataset.v;});saveMeta();refreshSettings();},
+ 'pin-add':function(el){var k=el.dataset.kind,inp=$('#s-add-'+k),v=inp.value.trim();if(!v)return;var arr=S.settings[pinKey(k)];if(arr.indexOf(v)<0)arr.push(v);saveMeta();refreshSettings();},
+ 'pin-del':function(el){var k=el.dataset.kind,key=pinKey(k);S.settings[key]=S.settings[key].filter(function(x){return x!==el.dataset.v;});saveMeta();refreshSettings();},
  'export':function(){exportBackup();}
 };
 document.addEventListener('click',function(e){var el=e.target.closest('[data-act]');if(!el)return;var fn=A[el.dataset.act];if(fn)fn(el,e);});
@@ -710,11 +844,12 @@ function onField(e){
   if(e.type==='input'&&(el.dataset.f==='brand'||el.dataset.f==='channel'))$('#chips-'+el.dataset.f).innerHTML=chipsHTML(el.dataset.f);
   updateLive();
  }else if(el.dataset.ck&&CK){CK[el.dataset.ck]=el.value;updateCk();}
+ else if(el.dataset.s==='warn'&&e.type==='change'){var w=num(el.value);S.settings.warn=(w>=1&&w<=100)?w:80;saveMeta();renderRoad();var m2=$('#s-saved');if(m2)m2.textContent='已儲存';}
  else if(el.dataset.s==='budget'&&e.type==='change'){var n=num(el.value);S.settings.budget=n>0?n:null;saveMeta();renderRoad();var m=$('#s-saved');if(m)m.textContent=n>0?'已儲存':'已清除預算';}
  else if(el.dataset.ckid&&CK&&e.type==='change'){if(el.checked)CK.ids.add(el.dataset.ckid);else CK.ids.delete(el.dataset.ckid);updateCk();}
  else if(el.id==='f-photo'&&e.type==='change'){var file=el.files&&el.files[0];el.value='';onPhoto(file);}
  else if(el.id==='s-import'&&e.type==='change'){var f2=el.files&&el.files[0];el.value='';importBackup(f2);}
- else if(el.id==='q'){renderCabinet();}
+ else if(el.id==='q'||el.id==='qb'){renderShelf(el.id==='qb'?'book':'toy');}
 }
 document.addEventListener('input',onField);
 document.addEventListener('change',onField);
