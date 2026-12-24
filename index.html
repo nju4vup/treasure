@@ -214,12 +214,17 @@ function openDB(){return new Promise(function(res,rej){if(!window.indexedDB){rej
 function kvAll(){return dbp.then(function(db){return new Promise(function(res,rej){var out={};var r=db.transaction('kv').objectStore('kv').openCursor();r.onsuccess=function(e){var c=e.target.result;if(c){out[c.key]=c.value;c.continue();}else res(out);};r.onerror=function(){rej(r.error);};});});}
 function kvTx(fn){return dbp.then(function(db){return new Promise(function(res,rej){var t=db.transaction('kv','readwrite');fn(t.objectStore('kv'));t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};t.onabort=function(){rej(t.error);};});});}
 function persist(p){return p.catch(function(e){console.error(e);if(!storeFailed){storeFailed=true;toast('儲存失敗，請先到設定匯出備份');}});}
-function saveMeta(){if(noStore)return;persist(kvTx(function(s){s.put({settings:S.settings,batches:S.batches},'meta');}));}
-function saveToy(t){if(noStore)return;persist(kvTx(function(s){s.put(t,'toy:'+t.id);}));}
-function removeToy(id){if(noStore)return;persist(kvTx(function(s){s.delete('toy:'+id);}));}
+function metaObj(){return {settings:S.settings,batches:S.batches,sync:S.sync};}
+function persistMeta(){if(noStore)return;persist(kvTx(function(s){s.put(metaObj(),'meta');}));}
+function saveMeta(){settingsStamp();persistMeta();}
+function rawPutToy(t){if(noStore)return;persist(kvTx(function(s){s.put(t,'toy:'+t.id);}));}
+function rawDelToy(id){if(noStore)return;persist(kvTx(function(s){s.delete('toy:'+id);}));}
+function saveToy(t){t.updatedAt=stamp();markDirty('toy_'+t.id);rawPutToy(t);if(syncOn())persistMeta();}
+function removeToy(id){tombstone('toy_'+id);rawDelToy(id);if(syncOn())persistMeta();}
 
 /* ---------- state ---------- */
-var S={settings:{budget:null,backupAt:null,createdAt:null,brands:[],publishers:[],channels:[],bookChannels:[],warn:80},batches:[],toys:[]};
+var S={settings:{budget:null,backupAt:null,createdAt:null,brands:[],publishers:[],channels:[],bookChannels:[],warn:80},batches:[],toys:[],sync:{cfg:null,cursor:0,dirty:[],tomb:{},lastOk:0}};
+var SIG={settings:'',batches:{}},SY={busy:false,err:'',t:null,warned:false,show:false},lastStamp=0;
 var tab='road',tmode='month',cmodes={toy:'all',book:'all'},bmain='shelf',blist='home',selMode=false,sel=new Set(),collapsed=new Set(),groupIds={};
 var SHEETS=[],FORM=null,CK=null,UNDO=null;
 function byId(id){return S.toys.find(function(t){return t.id===id;});}
@@ -241,11 +246,12 @@ function normToy(r){
  return {id:s(r.id)||uid(),kind:r.kind==='book'?'book':'toy',isbn:s(r.isbn),read:!!r.read,dueDate:s(r.dueDate),brand:s(r.brand),name:s(r.name)||'（未命名）',price:num(r.price),channel:s(r.channel),
   pay:['unpaid','card','atm','cod'].indexOf(r.pay)>=0?r.pay:'',paid:!!r.paid,status:st,owned:!!r.owned,countInBudget:!!r.countInBudget,
   orderDate:s(r.orderDate),eta:s(r.eta),shipping:num(r.shipping),batchId:s(r.batchId),checkoutDate:s(r.checkoutDate),
-  arrivedDate:s(r.arrivedDate),photo:img(r.photo),thumb:img(r.thumb)||img(r.photo),note:s(r.note),createdAt:+r.createdAt||Date.now()};
+  arrivedDate:s(r.arrivedDate),photo:img(r.photo),thumb:img(r.thumb)||img(r.photo),note:s(r.note),createdAt:+r.createdAt||Date.now(),updatedAt:+r.updatedAt||0};
 }
-function normBatch(r){r=r||{};return {id:String(r.id||uid()),channel:String(r.channel||''),date:String(r.date||''),pay:['card','atm','cod'].indexOf(r.pay)>=0?r.pay:'card',shipping:num(r.shipping),createdAt:+r.createdAt||Date.now()};}
+function normBatch(r){r=r||{};return {id:String(r.id||uid()),channel:String(r.channel||''),date:String(r.date||''),pay:['card','atm','cod'].indexOf(r.pay)>=0?r.pay:'card',shipping:num(r.shipping),createdAt:+r.createdAt||Date.now(),updatedAt:+r.updatedAt||0};}
 function normSettings(r){r=r||{};var l=function(a){return Array.isArray(a)?a.filter(function(x){return typeof x==='string'&&x.trim();}).slice(0,60):[];};
- return {budget:num(r.budget)>0?num(r.budget):null,backupAt:typeof r.backupAt==='string'?r.backupAt:null,createdAt:typeof r.createdAt==='string'?r.createdAt:new Date().toISOString(),brands:l(r.brands),publishers:l(r.publishers),channels:l(r.channels),bookChannels:Array.isArray(r.bookChannels)?l(r.bookChannels):['三民書局','博客來','誠品','二手','圖書館'],warn:(num(r.warn)>=1&&num(r.warn)<=100)?num(r.warn):80};}
+ return {budget:num(r.budget)>0?num(r.budget):null,backupAt:typeof r.backupAt==='string'?r.backupAt:null,createdAt:typeof r.createdAt==='string'?r.createdAt:new Date().toISOString(),brands:l(r.brands),publishers:l(r.publishers),channels:l(r.channels),bookChannels:Array.isArray(r.bookChannels)?l(r.bookChannels):['三民書局','博客來','誠品','二手','圖書館'],warn:(num(r.warn)>=1&&num(r.warn)<=100)?num(r.warn):80,updatedAt:+r.updatedAt||0};}
+function normSync(r){r=r||{};var c=(r.cfg&&typeof r.cfg==='object'&&typeof r.cfg.p==='string'&&typeof r.cfg.k==='string'&&typeof r.cfg.c==='string')?{p:r.cfg.p,k:r.cfg.k,c:r.cfg.c}:null;return {cfg:c,cursor:+r.cursor||0,dirty:Array.isArray(r.dirty)?r.dirty.filter(function(x){return typeof x==='string';}):[],tomb:(r.tomb&&typeof r.tomb==='object')?r.tomb:{},lastOk:+r.lastOk||0};}
 
 /* ---------- budget ---------- */
 function monthSpend(m,excl){
@@ -747,7 +753,7 @@ function settingsBody(){
  function pins(kind){var arr=st[pinKey(kind)];return arr.map(function(v){return '<span class="chip pin">'+esc(v)+'<button data-act="pin-del" data-kind="'+kind+'" data-v="'+esc(v)+'" aria-label="移除 '+esc(v)+'">×</button></span>';}).join('');}
  return '<div class="card"><label class="lbl" style="margin-top:0" for="s-budget">每月預算（元，玩具和書一起算）</label><input id="s-budget" class="inp" inputmode="numeric" data-s="budget" value="'+(st.budget||'')+'" placeholder="例如 3000" autocomplete="off"><label class="lbl" for="s-warn">花到幾 % 開始變色提醒</label><input id="s-warn" class="inp" inputmode="numeric" data-s="warn" value="'+(st.warn||80)+'" autocomplete="off"><p class="hint" id="s-saved">玩具和書的花費算在下單的月份，運費算在結帳的月份。</p></div>'+
  ['channel','brand','bookchannel','publisher'].map(function(k){var nm=PINNAME[k][0];return '<div class="card"><b>'+nm+'</b><p class="hint">新增時會出現在快速點選裡，用過的也會自動記住。</p><div class="chips">'+pins(k)+'</div><div class="addrow"><input id="s-add-'+k+'" class="inp" placeholder="輸入'+PINNAME[k][1]+'名稱" aria-label="新增'+nm+'" autocomplete="off"><button class="btn" data-act="pin-add" data-kind="'+k+'">加入</button></div></div>';}).join('')+
- '<div class="card"><b>備份</b><p class="hint" style="margin-bottom:10px">'+(st.backupAt?'上次備份：'+dateLabel(todayOf(st.backupAt))+'（'+bi.days+' 天前）':'還沒備份過')+'</p><div style="display:flex;gap:8px"><button class="btn primary" style="flex:1" data-act="export">匯出備份</button><label class="btn" style="flex:1" for="s-import">匯入備份</label><input class="sr" type="file" id="s-import" accept=".json,.txt,application/json,text/plain"></div><p class="hint" style="margin-top:10px">備份檔包含所有玩具資料和照片。換手機、清除瀏覽器資料前，請先匯出。iPhone 會跳出分享選單，選「儲存到檔案」就好。</p></div>'+
+ syncCard()+'<div class="card"><b>備份</b><p class="hint" style="margin-bottom:10px">'+(st.backupAt?'上次備份：'+dateLabel(todayOf(st.backupAt))+'（'+bi.days+' 天前）':'還沒備份過')+'</p><div style="display:flex;gap:8px"><button class="btn primary" style="flex:1" data-act="export">匯出備份</button><label class="btn" style="flex:1" for="s-import">匯入備份</label><input class="sr" type="file" id="s-import" accept=".json,.txt,application/json,text/plain"></div><p class="hint" style="margin-top:10px">備份檔包含所有玩具資料和照片。換手機、清除瀏覽器資料前，請先匯出。iPhone 會跳出分享選單，選「儲存到檔案」就好。</p></div>'+
  '<p class="hint" style="text-align:center;margin-top:4px">玩具 '+S.toys.filter(function(t){return kn(t)==='toy';}).length+' 件・書 '+S.toys.filter(function(t){return kn(t)==='book';}).length+' 本・資料約 '+dataSize().toFixed(1)+' MB</p>';
 }
 function todayOf(iso){var d=new Date(iso);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
@@ -782,10 +788,193 @@ async function importBackup(file){
  var when=data.exportedAt?dateLabel(todayOf(data.exportedAt)):'';
  if(!await ask('備份檔裡有 '+data.toys.length+' 件玩具'+(when?'（'+when+' 匯出）':'')+'。\n匯入會取代這支手機上現有的 '+S.toys.length+' 件玩具和設定，確定嗎？','匯入並取代',true))return;
  var toys=data.toys.map(normToy),batches=(Array.isArray(data.batches)?data.batches:[]).map(normBatch),settings=normSettings(data.settings);
+ var oldKeys=S.toys.map(function(t){return 'toy_'+t.id;}).concat(S.batches.map(function(b){return 'batch_'+b.id;}));
+ toys.forEach(function(t){t.updatedAt=stamp();});batches.forEach(function(b){b.updatedAt=stamp();});settings.updatedAt=stamp();
+ var ns=JSON.parse(JSON.stringify(S.sync));
+ if(ns.cfg){
+  var keep={};ns.dirty=[];ns.tomb={};
+  toys.forEach(function(t){keep['toy_'+t.id]=1;ns.dirty.push('toy_'+t.id);});
+  batches.forEach(function(b){keep['batch_'+b.id]=1;ns.dirty.push('batch_'+b.id);});
+  ns.dirty.push('settings');
+  oldKeys.forEach(function(k){if(!keep[k]){ns.tomb[k]=stamp();ns.dirty.push(k);}});
+ }
  try{
-  if(!noStore)await dbp.then(function(db){return new Promise(function(res,rej){var t=db.transaction('kv','readwrite'),s=t.objectStore('kv');s.clear();s.put({settings:settings,batches:batches},'meta');toys.forEach(function(x){s.put(x,'toy:'+x.id);});t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};t.onabort=function(){rej(t.error);};});});
+  if(!noStore)await dbp.then(function(db){return new Promise(function(res,rej){var t=db.transaction('kv','readwrite'),s=t.objectStore('kv');s.clear();s.put({settings:settings,batches:batches,sync:ns},'meta');toys.forEach(function(x){s.put(x,'toy:'+x.id);});t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};t.onabort=function(){rej(t.error);};});});
  }catch(e){toast('匯入失敗，原本的資料沒有動');return;}
- S.toys=toys;S.batches=batches;S.settings=settings;sel.clear();selMode=false;render();refreshSettings();toast('已匯入 '+toys.length+' 件玩具');
+ S.toys=toys;S.batches=batches;S.settings=settings;S.sync=ns;
+ SIG.settings=settingsSig();SIG.batches={};batches.forEach(function(b){SIG.batches[b.id]=batchSig(b);});
+ sel.clear();selMode=false;render();refreshSettings();toast('已匯入 '+toys.length+' 件玩具');scheduleSync();
+}
+
+/* ---------- 雲端同步（Firestore REST，用連結碼，不需登入） ---------- */
+var FS_RULES="rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /boxes/{code}/items/{item} {\n      allow read, write: if code.size() >= 20;\n    }\n  }\n}\n";
+function stamp(){lastStamp=Math.max(Date.now(),lastStamp+1);return lastStamp;}
+function syncOn(){return !!(S.sync&&S.sync.cfg);}
+function scheduleSync(){if(!syncOn())return;clearTimeout(SY.t);SY.t=setTimeout(function(){syncNow(false);},1500);}
+function markDirty(key){if(!syncOn())return;if(S.sync.dirty.indexOf(key)<0)S.sync.dirty.push(key);scheduleSync();}
+function tombstone(key){if(!syncOn())return;S.sync.tomb[key]=stamp();markDirty(key);}
+function settingsSig(){var o={};Object.keys(S.settings).forEach(function(k){if(k!=='backupAt'&&k!=='updatedAt')o[k]=S.settings[k];});return JSON.stringify(o);}
+function batchSig(b){var o={};Object.keys(b).forEach(function(k){if(k!=='updatedAt')o[k]=b[k];});return JSON.stringify(o);}
+function settingsStamp(){
+ var ss=settingsSig();
+ if(ss!==SIG.settings){SIG.settings=ss;S.settings.updatedAt=stamp();markDirty('settings');}
+ S.batches.forEach(function(b){var bs=batchSig(b);if(SIG.batches[b.id]!==bs){SIG.batches[b.id]=bs;b.updatedAt=stamp();markDirty('batch_'+b.id);}});
+ Object.keys(SIG.batches).forEach(function(id){if(!S.batches.some(function(b){return b.id===id;})){delete SIG.batches[id];tombstone('batch_'+id);}});
+}
+function toFs(v){
+ if(v===null||v===undefined)return {nullValue:null};
+ if(typeof v==='string')return {stringValue:v};
+ if(typeof v==='boolean')return {booleanValue:v};
+ if(typeof v==='number')return Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};
+ if(Array.isArray(v))return {arrayValue:v.length?{values:v.map(toFs)}:{}};
+ return {mapValue:{fields:fieldsOf(v)}};
+}
+function fieldsOf(o){var f={};Object.keys(o).forEach(function(k){f[k]=toFs(o[k]);});return f;}
+function fromFs(v){
+ if(!v)return null;
+ if('stringValue' in v)return v.stringValue;
+ if('integerValue' in v)return Number(v.integerValue);
+ if('doubleValue' in v)return v.doubleValue;
+ if('booleanValue' in v)return v.booleanValue;
+ if('arrayValue' in v)return (v.arrayValue.values||[]).map(fromFs);
+ if('mapValue' in v)return objOf(v.mapValue.fields||{});
+ return null;
+}
+function objOf(f){var o={};Object.keys(f||{}).forEach(function(k){o[k]=fromFs(f[k]);});return o;}
+function friendly(st,m){
+ m=String(m||'');
+ if(st===400&&/api key/i.test(m))return 'API 金鑰不正確，請重新複製';
+ if(/has not been used|is disabled|SERVICE_DISABLED/i.test(m))return '這個專案還沒建立 Firestore 資料庫';
+ if(st===403||st===401)return '資料庫規則還沒設好，或金鑰不能使用';
+ if(st===404)return '找不到這個專案，請確認專案 ID';
+ if(st===429)return '今天的免費額度用完了，明天會自動恢復';
+ return '同步出問題了（'+st+'）'+m.slice(0,60);
+}
+async function fsPost(path,body){
+ var c=S.sync.cfg,r,url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(c.p)+'/databases/(default)/documents'+path+'?key='+encodeURIComponent(c.k);
+ try{r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+ catch(e){var oe=new Error('offline');oe.friendly='連不上網路，之後會再試';oe.offline=true;throw oe;}
+ var txt=await r.text(),j=null;try{j=JSON.parse(txt);}catch(e){}
+ if(!r.ok){var m=(j&&j.error&&j.error.message)||(Array.isArray(j)&&j[0]&&j[0].error&&j[0].error.message)||txt.slice(0,120);var er=new Error(m);er.friendly=friendly(r.status,m);throw er;}
+ return j;
+}
+function docBase(){var c=S.sync.cfg;return 'projects/'+c.p+'/databases/(default)/documents/boxes/'+c.c+'/items/';}
+function localStampOf(key){
+ if(key==='settings')return S.settings.updatedAt||0;
+ if(key.indexOf('toy_')===0){var t=byId(key.slice(4));return t?t.updatedAt||0:0;}
+ if(key.indexOf('batch_')===0){var b=S.batches.find(function(x){return x.id===key.slice(6);});return b?b.updatedAt||0:0;}
+ return 0;
+}
+function docPayload(key){
+ var o=null,ts=0;
+ if(key==='settings'){o={};['budget','warn','brands','publishers','channels','bookChannels','createdAt'].forEach(function(k){o[k]=S.settings[k];});ts=S.settings.updatedAt;}
+ else if(key.indexOf('toy_')===0){var t=byId(key.slice(4));if(t){o=Object.assign({},t);ts=t.updatedAt;}}
+ else if(key.indexOf('batch_')===0){var b=S.batches.find(function(x){return x.id===key.slice(6);});if(b){o=Object.assign({},b);ts=b.updatedAt;}}
+ if(o){o.updatedAt=ts;o.deleted=false;return {fields:fieldsOf(o),stamp:ts};}
+ var tb=S.sync.tomb[key];
+ if(tb)return {fields:fieldsOf({updatedAt:tb,deleted:true}),stamp:tb};
+ return null;
+}
+function removeLocal(key){
+ if(key.indexOf('toy_')===0){var id=key.slice(4);S.toys=S.toys.filter(function(t){return t.id!==id;});sel.delete(id);rawDelToy(id);}
+ else if(key.indexOf('batch_')===0){var bid=key.slice(6);S.batches=S.batches.filter(function(b){return b.id!==bid;});delete SIG.batches[bid];}
+}
+function applyRemote(key,o){
+ var rts=+o.updatedAt||0;if(!rts)return false;
+ var tomb=S.sync.tomb[key]||0;
+ if(rts<=Math.max(localStampOf(key),tomb))return false;
+ delete S.sync.tomb[key];
+ S.sync.dirty=S.sync.dirty.filter(function(x){return x!==key;});
+ if(o.deleted){removeLocal(key);return true;}
+ if(key==='settings'){var ns=normSettings(o);ns.backupAt=S.settings.backupAt;ns.createdAt=S.settings.createdAt||ns.createdAt;ns.updatedAt=rts;S.settings=ns;SIG.settings=settingsSig();return true;}
+ if(key.indexOf('toy_')===0){var t=normToy(o);t.id=key.slice(4);t.updatedAt=rts;var i=S.toys.findIndex(function(x){return x.id===t.id;});if(i<0)S.toys.push(t);else S.toys[i]=t;rawPutToy(t);return true;}
+ if(key.indexOf('batch_')===0){var b=normBatch(o);b.id=key.slice(6);b.updatedAt=rts;var j=S.batches.findIndex(function(x){return x.id===b.id;});if(j<0)S.batches.push(b);else S.batches[j]=b;SIG.batches[b.id]=batchSig(b);return true;}
+ return false;
+}
+async function syPull(){
+ var c=S.sync.cfg,since=Math.max(0,(S.sync.cursor||0)-120000),maxSeen=S.sync.cursor||0,changed=false;
+ for(var guard=0;guard<500;guard++){
+  var res=await fsPost('/boxes/'+c.c+':runQuery',{structuredQuery:{from:[{collectionId:'items'}],where:{fieldFilter:{field:{fieldPath:'updatedAt'},op:'GREATER_THAN',value:{integerValue:String(since)}}},orderBy:[{field:{fieldPath:'updatedAt'},direction:'ASCENDING'}],limit:20}});
+  var docs=(Array.isArray(res)?res:[]).filter(function(x){return x&&x.document;}).map(function(x){return x.document;});
+  var last=since;
+  docs.forEach(function(d){var o=objOf(d.fields),key=String(d.name).split('/').pop();if(+o.updatedAt>maxSeen)maxSeen=+o.updatedAt;if(+o.updatedAt>last)last=+o.updatedAt;if(applyRemote(key,o))changed=true;});
+  if(docs.length<20||last<=since)break;
+  since=last;
+ }
+ S.sync.cursor=maxSeen;
+ return changed;
+}
+async function syPush(){
+ var keys=S.sync.dirty.slice(),items=[];
+ keys.forEach(function(k){var d=docPayload(k);if(d)items.push({key:k,d:d});else S.sync.dirty=S.sync.dirty.filter(function(x){return x!==k;});});
+ var i=0;
+ while(i<items.length){
+  var chunk=[],size=0;
+  while(i<items.length&&chunk.length<20&&(size<3000000||!chunk.length)){var it=items[i++];chunk.push(it);size+=JSON.stringify(it.d.fields).length;}
+  await fsPost(':commit',{writes:chunk.map(function(it){return {update:{name:docBase()+it.key,fields:it.d.fields}};})});
+  chunk.forEach(function(it){
+   var cur=docPayload(it.key);
+   if(!cur||cur.stamp===it.d.stamp){S.sync.dirty=S.sync.dirty.filter(function(x){return x!==it.key;});if(S.sync.tomb[it.key]===it.d.stamp)delete S.sync.tomb[it.key];}
+  });
+ }
+}
+function ago(ts){var m=Math.floor((Date.now()-ts)/60000);if(m<1)return '剛剛';if(m<60)return m+' 分鐘前';if(m<1440)return Math.floor(m/60)+' 小時前';return Math.floor(m/1440)+' 天前';}
+function syncStatusText(){
+ if(SY.busy)return '同步中…';
+ if(SY.err)return '同步失敗：'+SY.err+(S.sync.dirty.length?'（有 '+S.sync.dirty.length+' 筆還沒傳上去）':'');
+ return S.sync.lastOk?'已同步・'+ago(S.sync.lastOk)+(S.sync.dirty.length?'（有 '+S.sync.dirty.length+' 筆等待傳送）':''):'尚未同步';
+}
+function paintSync(){var el=$('#sy-status');if(el)el.textContent=syncStatusText();}
+async function syncNow(manual){
+ if(!syncOn()||SY.busy)return;
+ SY.busy=true;paintSync();
+ try{
+  var ch=await syPull();await syPush();
+  S.sync.lastOk=Date.now();SY.err='';SY.warned=false;
+  if(ch)render();
+  persistMeta();
+  if(manual)toast('同步完成');
+ }catch(e){
+  SY.err=e.friendly||e.message||'同步失敗';
+  if(manual||(!SY.warned&&!e.offline))toast('同步失敗：'+SY.err);
+  SY.warned=true;persistMeta();
+ }finally{SY.busy=false;paintSync();}
+}
+function b64e(o){return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function b64d(x){x=x.replace(/-/g,'+').replace(/_/g,'/');while(x.length%4)x+='=';return JSON.parse(decodeURIComponent(escape(atob(x))));}
+function validCfg(o){return !!o&&typeof o.p==='string'&&typeof o.k==='string'&&typeof o.c==='string'&&/^[a-z0-9-]{4,40}$/.test(o.p)&&/^[\w-]{20,80}$/.test(o.k)&&/^[a-z0-9]{20,64}$/.test(o.c);}
+function linkCode(){var c=S.sync.cfg;return 'TB1-'+b64e({p:c.p,k:c.k,c:c.c});}
+function parseLink(txt){var m=String(txt||'').replace(/\s+/g,'').match(/TB1-([A-Za-z0-9_-]+)/);if(!m)return null;try{var o=b64d(m[1]);return validCfg(o)?{p:o.p,k:o.k,c:o.c}:null;}catch(e){return null;}}
+function newCode(){var a=new Uint8Array(24),x='',ch='abcdefghijklmnopqrstuvwxyz0123456789';crypto.getRandomValues(a);for(var i=0;i<24;i++)x+=ch[a[i]%36];return x;}
+function copyText(txt){
+ var done=function(){toast('已複製');};
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done,function(){fallbackCopy(txt);done();});}
+ else{fallbackCopy(txt);done();}
+}
+function fallbackCopy(txt){var ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.cssText='position:fixed;left:0;top:0;opacity:0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(e){}ta.remove();}
+async function connect(cfg){
+ var prev=S.sync;S.sync={cfg:cfg,cursor:0,dirty:[],tomb:{},lastOk:0};
+ try{await fsPost('/boxes/'+cfg.c+':runQuery',{structuredQuery:{from:[{collectionId:'items'}],limit:1}});}
+ catch(e){S.sync=prev;toast('連線失敗：'+(e.friendly||e.message));return;}
+ var hasData=S.toys.length>0||S.batches.length>0;
+ S.toys.forEach(function(t){if(!t.updatedAt)t.updatedAt=stamp();rawPutToy(t);S.sync.dirty.push('toy_'+t.id);});
+ S.batches.forEach(function(b){if(!b.updatedAt)b.updatedAt=stamp();S.sync.dirty.push('batch_'+b.id);});
+ if(hasData){if(!S.settings.updatedAt)S.settings.updatedAt=stamp();S.sync.dirty.push('settings');}
+ persistMeta();SY.show=false;SY.err='';refreshSettings();
+ await syncNow(true);
+}
+function syncCard(){
+ var inp='font-size:16px';
+ if(syncOn()){
+  return '<div class="card"><b>雲端同步</b><p class="hint" id="sy-status" style="margin:6px 0 10px">'+esc(syncStatusText())+'</p><div style="display:flex;gap:8px"><button class="btn primary" style="flex:1" data-act="sy-now">立即同步</button><button class="btn" style="flex:1" data-act="sy-show">'+(SY.show?'隱藏連結碼':'顯示連結碼')+'</button></div>'+
+   (SY.show?'<p class="hint" style="margin-top:10px">在另一個瀏覽器或裝置貼上這串連結碼就會連線。請只給自己用，拿到連結碼的人可以看到並修改你的資料。</p><textarea class="inp" readonly id="sy-code" rows="4" style="font-size:14px;word-break:break-all">'+esc(linkCode())+'</textarea><button class="btn" style="width:100%;margin-top:8px" data-act="sy-copy">複製連結碼</button>':'')+
+   '<button class="btn danger" style="width:100%;margin-top:14px" data-act="sy-off">停止同步</button><p class="hint">停止後，這個瀏覽器的資料還在，雲端的資料也不會被刪掉。</p></div>';
+ }
+ return '<div class="card"><b>雲端同步</b><p class="hint" style="margin:6px 0 10px">讓不同瀏覽器、不同裝置看到同一份資料。要先建立一個免費的 Firebase 資料庫（步驟請看我給的說明），不用登入帳號，靠一串連結碼連線。</p>'+
+  '<div class="lbl" style="margin-top:0">已經有連結碼了</div><textarea id="sy-link" class="inp" rows="3" placeholder="貼上 TB1- 開頭的連結碼" style="font-size:14px" autocapitalize="none" autocomplete="off"></textarea><button class="btn primary" style="width:100%;margin-top:8px" data-act="sy-join">用連結碼連線</button>'+
+  '<div class="lbl">第一個裝置：第一次設定</div><label class="lbl" for="sy-p" style="margin-top:0;font-weight:400">專案 ID</label><input id="sy-p" class="inp" style="'+inp+'" placeholder="例如 my-box-12345" autocapitalize="none" autocomplete="off">'+
+  '<label class="lbl" for="sy-k" style="font-weight:400">API 金鑰（Web API Key）</label><input id="sy-k" class="inp" style="'+inp+'" placeholder="AIza 開頭" autocapitalize="none" autocomplete="off">'+
+  '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn" style="flex:1" data-act="sy-rules">複製資料庫規則</button><button class="btn primary" style="flex:1" data-act="sy-new">開啟同步</button></div></div>';
 }
 
 /* ---------- events ---------- */
@@ -833,7 +1022,14 @@ var A={
   saveMeta();closeAll();render();toast('已更新這次結單');},
  'pin-add':function(el){var k=el.dataset.kind,inp=$('#s-add-'+k),v=inp.value.trim();if(!v)return;var arr=S.settings[pinKey(k)];if(arr.indexOf(v)<0)arr.push(v);saveMeta();refreshSettings();},
  'pin-del':function(el){var k=el.dataset.kind,key=pinKey(k);S.settings[key]=S.settings[key].filter(function(x){return x!==el.dataset.v;});saveMeta();refreshSettings();},
- 'export':function(){exportBackup();}
+ 'export':function(){exportBackup();},
+ 'sy-now':function(){syncNow(true);},
+ 'sy-show':function(){SY.show=!SY.show;refreshSettings();},
+ 'sy-copy':function(){copyText(linkCode());},
+ 'sy-rules':function(){copyText(FS_RULES);},
+ 'sy-join':function(){var cfg=parseLink($('#sy-link').value);if(!cfg)return toast('連結碼看不懂，請重新複製整串');connect(cfg);},
+ 'sy-new':function(){var p=$('#sy-p').value.trim().toLowerCase(),k=$('#sy-k').value.trim();var cfg={p:p,k:k,c:newCode()};if(!validCfg(cfg))return toast('專案 ID 或 API 金鑰看起來不對，請重新複製');connect(cfg);},
+ 'sy-off':async function(){if(!await ask('確定要停止同步嗎？\n這個瀏覽器的資料會保留，雲端的資料不會被刪除。','停止同步',true))return;S.sync={cfg:null,cursor:0,dirty:[],tomb:{},lastOk:0};SY.show=false;SY.err='';persistMeta();refreshSettings();toast('已停止同步');}
 };
 document.addEventListener('click',function(e){var el=e.target.closest('[data-act]');if(!el)return;var fn=A[el.dataset.act];if(fn)fn(el,e);});
 function onField(e){
@@ -853,19 +1049,23 @@ function onField(e){
 }
 document.addEventListener('input',onField);
 document.addEventListener('change',onField);
-document.addEventListener('visibilitychange',function(){if(!document.hidden)render();});
+document.addEventListener('visibilitychange',function(){if(!document.hidden){render();syncNow(false);}});
+window.addEventListener('online',function(){syncNow(false);});
+setInterval(function(){if(!document.hidden)syncNow(false);},60000);
 
 /* ---------- init ---------- */
 async function init(){
  try{
   dbp=openDB();var all=await kvAll();
   var meta=all.meta||{};
-  S.settings=normSettings(meta.settings);S.batches=(meta.batches||[]).map(normBatch);
+  S.settings=normSettings(meta.settings);S.batches=(meta.batches||[]).map(normBatch);S.sync=normSync(meta.sync);
   S.toys=Object.keys(all).filter(function(k){return k.indexOf('toy:')===0;}).map(function(k){return normToy(all[k]);});
+  SIG.settings=settingsSig();S.batches.forEach(function(b){SIG.batches[b.id]=batchSig(b);});
   if(!all.meta)saveMeta();
  }catch(e){noStore=true;S.settings=normSettings({});}
  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();}catch(e){}
  render();setTab('road');
+ if(syncOn())syncNow(false);
  if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(function(){});
 }
 init();

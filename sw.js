@@ -1,5 +1,5 @@
-// 玩具櫃：讓網頁在沒有網路時也能打開
-const CACHE = 'toy-cabinet-v1';
+// 藏寶箱：讓網頁在沒有網路時也能打開
+const CACHE = 'toy-cabinet-v2';
 const ASSETS = ['./', './index.html', './icon.png'];
 
 self.addEventListener('install', (e) => {
