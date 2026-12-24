@@ -158,6 +158,7 @@ input[type=date].inp::-webkit-date-and-time-value{text-align:left}
   </section>
   <section id="pg-cab" class="page" aria-label="玩具櫃" hidden>
     <header class="top"><h1>玩具櫃</h1><button class="btn ghost" data-act="settings">設定</button></header>
+    <div class="seg" id="cabmain" style="margin-bottom:10px"></div>
     <input id="q" class="inp" type="search" placeholder="搜尋品名、品牌、通路" aria-label="搜尋玩具" autocomplete="off">
     <div class="seg" id="cabseg"></div>
     <div id="cab"></div>
@@ -225,7 +226,7 @@ function removeToy(id){tombstone('toy_'+id);rawDelToy(id);if(syncOn())persistMet
 /* ---------- state ---------- */
 var S={settings:{budget:null,backupAt:null,createdAt:null,brands:[],publishers:[],channels:[],bookChannels:[],warn:80},batches:[],toys:[],sync:{cfg:null,cursor:0,dirty:[],tomb:{},lastOk:0}};
 var SIG={settings:'',batches:{}},SY={busy:false,err:'',t:null,warned:false,show:false},lastStamp=0;
-var tab='road',tmode='month',cmodes={toy:'all',book:'all'},bmain='shelf',blist='home',selMode=false,sel=new Set(),collapsed=new Set(),groupIds={};
+var tab='road',tmode='month',cmodes={toy:'all',book:'all'},bmain='shelf',cmain='shelf',blist='home',selMode=false,sel=new Set(),collapsed=new Set(),groupIds={};
 var SHEETS=[],FORM=null,CK=null,UNDO=null;
 function byId(id){return S.toys.find(function(t){return t.id===id;});}
 function kn(t){return t&&t.kind==='book'?'book':'toy';}
@@ -382,7 +383,7 @@ function wishSection(list){
 }
 function renderRoad(){
  var page=$('#pg-road'),st=page.scrollTop;
- var pend=S.toys.filter(function(t){return t.status==='pending';}),tr=S.toys.filter(function(t){return t.status==='transit';}),wish=S.toys.filter(function(t){return t.status==='wish';});
+ var pend=S.toys.filter(function(t){return t.status==='pending';}),tr=S.toys.filter(function(t){return t.status==='transit';}),wish=S.toys.filter(function(t){return t.status==='wish'&&kn(t)==='book';});
  var h='';
  if(noStore)h+='<div class="banner">這個瀏覽器沒辦法儲存資料（可能是無痕模式），關掉就會消失。</div>';
  var bi=backupInfo();
@@ -408,6 +409,10 @@ function tile(t){
 function renderShelf(kind){
  if(kind==='book')return renderBook();
  var K=KL[kind],isB=kind==='book',cm=cmodes[kind],unit=K.unit;
+ if(!isB){
+  $('#cabmain').innerHTML=[['shelf','玩具櫃'],['pocket','口袋名單']].map(function(x){return '<button class="'+(cmain===x[0]?'on':'')+'" data-act="cmain" data-v="'+x[0]+'">'+x[1]+'</button>';}).join('');
+  if(cmain==='pocket')return renderPocket();
+ }
  $(isB?'#bookseg':'#cabseg').innerHTML='<button class="'+(cm==='all'?'on':'')+'" data-act="cmode" data-k="'+kind+'" data-v="all">全部</button><button class="'+(cm==='brand'?'on':'')+'" data-act="cmode" data-k="'+kind+'" data-v="brand">'+(isB?'依出版社':'依品牌')+'</button>';
  var all=S.toys.filter(function(t){return t.status==='arrived'&&kn(t)===kind;});
  var q=$(isB?'#qb':'#q').value.trim().toLowerCase();
@@ -426,6 +431,25 @@ function renderShelf(kind){
   }
  }
  $(isB?'#book':'#cab').innerHTML=h;
+}
+function renderPocket(){
+ $('#cabseg').innerHTML='';
+ var all=S.toys.filter(function(t){return t.status==='wish'&&kn(t)==='toy';});
+ var q=$('#q').value.trim().toLowerCase();
+ var list=all.filter(function(t){return !q||[t.name,t.brand,t.channel,t.note].some(function(x){return (x||'').toLowerCase().indexOf(q)>=0;});});
+ list.sort(function(a,b){return b.createdAt-a.createdAt;});
+ var h='';
+ if(!all.length)h='<div class="empty">'+ICON.box+'口袋名單還是空的<br>看到想買的玩具，按＋記下來<br>下單後再一鍵轉到「在路上」</div>';
+ else if(!list.length)h='<div class="empty">找不到符合的玩具</div>';
+ else{
+  var total=list.reduce(function(a,t){return a+(+t.price||0);},0);
+  h='<div class="card grp" style="margin-top:12px"><div class="grp-h"><div><b>想買的玩具</b><small>'+list.length+' 件・約 '+money(total)+'（還沒下單，不算進預算）</small></div></div>'+
+   list.map(function(t){
+    var sub=[t.brand,t.price?money(t.price):'',t.channel].filter(Boolean).join('・');
+    return row(t,{sub:esc(sub),right:'<button class="btn primary" data-act="wish-order" data-id="'+t.id+'">下單了</button>'});
+   }).join('')+'</div>';
+ }
+ $('#cab').innerHTML=h;
 }
 function bookSub(t){
  var a=[];
@@ -583,7 +607,8 @@ function formBody(){
   if(isB){
    var ms=['wish','order','home','want','reserved','borrowing'];if(ed&&ed.status==='returned')ms.push('returned');
    h+='<div class="lbl" id="md-l" style="margin-top:4px">這本書現在是…</div><div class="chips" style="margin-top:0" role="radiogroup" aria-labelledby="md-l">'+ms.map(function(m){return '<button type="button" class="chip" role="radio" aria-checked="'+(mode===m)+'" data-act="f-mode" data-v="'+m+'">'+MODELBL[m]+'</button>';}).join('')+'</div>';
-  }else h+='<div class="seg big" role="radiogroup" aria-label="類型"><button type="button" role="radio" aria-checked="'+order+'" class="'+(order?'on':'')+'" data-act="f-mode" data-v="order">新下單</button><button type="button" role="radio" aria-checked="'+!order+'" class="'+(!order?'on':'')+'" data-act="f-mode" data-v="home">已經在家</button></div>';
+  }else h+='<div class="seg big" role="radiogroup" aria-label="類型">'+['wish','order','home'].map(function(m){var on=mode===m;return '<button type="button" role="radio" aria-checked="'+on+'" class="'+(on?'on':'')+'" data-act="f-mode" data-v="'+m+'">'+(m==='wish'?'口袋名單':MODELBL[m])+'</button>';}).join('')+'</div>';
+
  }
  h+=fieldIn(K.brand,'f-brand','<input id="f-brand" class="inp" data-f="brand" value="'+esc(f.brand)+'" autocomplete="off"><div class="chips" id="chips-brand">'+chipsHTML('brand')+'</div>');
  h+=fieldIn(K.name,'f-name','<input id="f-name" class="inp" data-f="name" value="'+esc(f.name)+'" autocomplete="off">');
@@ -620,7 +645,7 @@ function formFooter(){
  var flowEd=!!ed&&(ed.status==='pending'||ed.status==='transit'||(ed.status==='arrived'&&!ed.owned));
  var label;
  if(mode==='order')label=flowEd?'儲存':(f.pay==='unpaid'?'送出，進入待結單':'送出，進入等待到貨');
- else if(mode==='wish')label=ed?'儲存':'加入想買';
+ else if(mode==='wish')label=ed?'儲存':(f.kind==='toy'?'加入口袋名單':'加入想買');
  else if(isBorrow(mode))label=ed?'儲存':'記下來';
  else label=ed?'儲存':'放進'+KL[f.kind].shelf;
  return '<button class="btn big primary" data-act="f-save">'+label+'</button>';
@@ -699,7 +724,7 @@ function saveForm(){
  var msg=ed?'已儲存':'已新增';
  if(ed&&prev==='wish'&&(t.status==='pending'||t.status==='transit')){msg='已下單，記在「在路上」';setTab('road');}
  else if(!ed){
-  if(t.status==='wish'){setTab('road');msg='已加入想買';}
+  if(t.status==='wish'){if(isB){setTab('road');msg='已加入想買';}else{setTab('cab');cmain='pocket';msg='已加入口袋名單';}}
   else if(isBorrow(t.status)){setTab('book');bmain='list';blist=t.status;msg='已記下';}
   else if(t.owned){setTab(isB?'book':'cab');if(isB)bmain='shelf';msg='已放進'+KL[f.kind].shelf;}
   else{setTab('road');msg=t.status==='pending'?'已加入待結單':'已加入等待到貨';}
@@ -981,7 +1006,8 @@ function syncCard(){
 var A={
  'tab':function(el){setTab(el.dataset.t);},
  'settings':function(){openSettings();},
- 'add':function(){var kind='toy',mode='order';if(tab==='cab')mode='home';if(tab==='book'){kind='book';mode=bmain==='list'?(blist==='home'?'home':blist):'home';}openToyForm(null,mode,kind);},
+ 'add':function(){var kind='toy',mode='order';if(tab==='cab')mode=cmain==='pocket'?'wish':'home';if(tab==='book'){kind='book';mode=bmain==='list'?(blist==='home'?'home':blist):'home';}openToyForm(null,mode,kind);},
+ 'cmain':function(el){cmain=el.dataset.v;renderShelf('toy');},
  'bmain':function(el){bmain=el.dataset.v;renderBook();},
  'blist':function(el){blist=el.dataset.v;renderBook();},
  'wish-order':function(el){var id=el.dataset.id;closeAll();openToyForm(id,'order');},
@@ -1008,7 +1034,7 @@ var A={
  'd-batch':function(el){openBatchEdit(el.dataset.id);},
  'f-cancel':cancelForm,
  'f-save':function(){saveForm();},
- 'f-kind':function(el){FORM.f.kind=el.dataset.v;if(FORM.f.kind==='toy'&&['order','home'].indexOf(FORM.f.mode)<0)FORM.f.mode='order';FORM.dirty=true;reForm();},
+ 'f-kind':function(el){FORM.f.kind=el.dataset.v;if(FORM.f.kind==='toy'&&['wish','order','home'].indexOf(FORM.f.mode)<0)FORM.f.mode='order';FORM.dirty=true;reForm();},
  'f-mode':function(el){var prev=FORM.f.mode,v=el.dataset.v;FORM.f.mode=v;if(isBorrow(v)&&!FORM.f.channel)FORM.f.channel='圖書館';if(!isBorrow(v)&&isBorrow(prev)&&FORM.f.channel==='圖書館')FORM.f.channel='';FORM.dirty=true;reForm();},
  'f-pay':function(el){FORM.f.pay=el.dataset.v;FORM.dirty=true;reForm();},
  'f-count':function(){FORM.f.countInBudget=!FORM.f.countInBudget;FORM.dirty=true;reForm();},
